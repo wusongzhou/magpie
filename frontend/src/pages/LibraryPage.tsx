@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CloudDownload, Heart, Plus, Search, Trash2 } from "lucide-react";
-import { motion } from "motion/react";
+import {
+  CloudDownload,
+  Download,
+  Heart,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
@@ -61,6 +70,28 @@ export default function LibraryPage() {
   const [showSitePicker, setShowSitePicker] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MetadataItem | null>(null);
+  const [transferring, setTransferring] = useState<"export" | "import" | null>(null);
+  const [importConfirmOpen, setImportConfirmOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [moreMenuOpen]);
 
   const loadData = useCallback(
     async (
@@ -183,6 +214,41 @@ export default function LibraryPage() {
     }
   };
 
+  const handleExport = async () => {
+    if (transferring) return;
+    setTransferring("export");
+    try {
+      const res = await MetadataService.ExportMetadata();
+      if (!res) return;
+      toast.success(`已导出 ${res.count} 条片库元数据到 ${res.file}`);
+    } catch (err) {
+      toast.error(`导出失败: ${String(err)}`);
+    } finally {
+      setTransferring(null);
+    }
+  };
+
+  const handleImport = async () => {
+    if (transferring) return;
+    setTransferring("import");
+    try {
+      const res = await MetadataService.ImportMetadata();
+      if (!res) {
+        setImportConfirmOpen(false);
+        return;
+      }
+      const skipped = res.skipped > 0 ? `，跳过 ${res.skipped} 条` : "";
+      toast.success(`导入完成：新增 ${res.added} 条，更新 ${res.updated} 条${skipped}`);
+      setImportConfirmOpen(false);
+      setPage(1);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
+    } catch (err) {
+      toast.error(`导入失败: ${String(err)}`);
+    } finally {
+      setTransferring(null);
+    }
+  };
+
   return (
     <div>
       {/* Swiss Editorial Masthead Row */}
@@ -218,6 +284,54 @@ export default function LibraryPage() {
             <Plus className="h-3.5 w-3.5" />
             录入
           </Button>
+          <div ref={moreMenuRef} className="relative">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 w-9 px-0"
+              title="更多操作"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              disabled={transferring !== null}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+            <AnimatePresence>
+              {moreMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                  transition={SUBTLE_FADE}
+                  className="absolute right-0 top-10 z-50 w-40 rounded-lg border border-border-strong bg-card p-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void handleExport();
+                    }}
+                    disabled={transferring !== null}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-surface cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{transferring === "export" ? "导出中..." : "导出片库"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setImportConfirmOpen(true);
+                    }}
+                    disabled={transferring !== null}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-surface cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{transferring === "import" ? "导入中..." : "导入片库"}</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </div>
 
@@ -566,6 +680,36 @@ export default function LibraryPage() {
             </Button>
             <Button variant="destructive" onClick={() => void confirmDelete()}>
               删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import Confirm Dialog */}
+      <Dialog
+        open={importConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open && transferring === null) setImportConfirmOpen(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>导入片库元数据</DialogTitle>
+            <DialogDescription>
+              选择一个由 Magpie 导出的 JSON
+              文件。番号、内容类型和片商一致的已有条目会被文件中的元数据覆盖（含用户标签），不存在的条目将新增。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setImportConfirmOpen(false)}
+              disabled={transferring !== null}
+            >
+              取消
+            </Button>
+            <Button onClick={() => void handleImport()} disabled={transferring !== null}>
+              {transferring === "import" ? "导入中..." : "选择文件并导入"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -219,9 +219,6 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: resource.NewAssetHandler(application.AssetFileServerFS(assets), resStore),
 		},
-		Windows: application.WindowsOptions{
-			AdditionalBrowserArgs: []string{"--no-sandbox", "--enable-logging", "--log-file=" + filepath.Join(absDataDir, "chromium_debug.log"), "--log-level=0"},
-		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
@@ -293,6 +290,30 @@ func main() {
 			SetTitle("选择媒体库目录").
 			PromptForSingleSelection()
 	})
+
+	app.SetMetadataTransferDialogs(metadataSvc,
+		func() (string, error) {
+			dlg := wailsApp.Dialog.SaveFile()
+			dlg.SetOptions(&application.SaveFileDialogOptions{
+				Title:                "导出片库元数据",
+				Filename:             "magpie-metadata-" + time.Now().Format("20060102-150405") + ".json",
+				CanCreateDirectories: true,
+				Filters: []application.FileFilter{
+					{DisplayName: "Magpie 元数据 (*.json)", Pattern: "*.json"},
+				},
+			})
+			return dlg.AttachToWindow(mainWindow).PromptForSingleSelection()
+		},
+		func() (string, error) {
+			return wailsApp.Dialog.OpenFile().
+				AttachToWindow(mainWindow).
+				CanChooseDirectories(false).
+				CanChooseFiles(true).
+				SetTitle("导入片库元数据").
+				AddFilter("Magpie 元数据 (*.json)", "*.json").
+				PromptForSingleSelection()
+		},
+	)
 
 	var isQuitting atomic.Bool
 

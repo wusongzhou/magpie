@@ -153,6 +153,25 @@ export interface MetadataDetail {
     "sources": RawSourceSnapshot[] | null;
 }
 
+/**
+ * MetadataExportResult reports the file written by ExportMetadata.
+ */
+export interface MetadataExportResult {
+    "file": string;
+    "count": number;
+}
+
+/**
+ * MetadataImportResult reports how many entries ImportMetadata added or updated.
+ */
+export interface MetadataImportResult {
+    "file": string;
+    "total": number;
+    "added": number;
+    "updated": number;
+    "skipped": number;
+}
+
 export interface MetadataItem {
     "id": number;
     "number": string;

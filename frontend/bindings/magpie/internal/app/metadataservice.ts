@@ -40,8 +40,22 @@ export function Delete(id: number): $CancellablePromise<void> {
     return $Call.ByID(2122829317, id);
 }
 
+/**
+ * ExportMetadata asks for a destination file and writes every metadata entry as JSON.
+ */
+export function ExportMetadata(): $CancellablePromise<$models.MetadataExportResult | null> {
+    return $Call.ByID(3978751725);
+}
+
 export function GetByID(id: number): $CancellablePromise<$models.MetadataDetail | null> {
     return $Call.ByID(3658249042, id);
+}
+
+/**
+ * ImportMetadata asks for an exported JSON file and merges its entries into the library.
+ */
+export function ImportMetadata(): $CancellablePromise<$models.MetadataImportResult | null> {
+    return $Call.ByID(2390354042);
 }
 
 export function List(req: $models.MetadataListRequest): $CancellablePromise<$models.MetadataListResponse> {

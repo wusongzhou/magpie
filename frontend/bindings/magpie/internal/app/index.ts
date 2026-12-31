@@ -41,6 +41,8 @@ export type {
     MediaFileListRequest,
     MediaFileListResponse,
     MetadataDetail,
+    MetadataExportResult,
+    MetadataImportResult,
     MetadataItem,
     MetadataListRequest,
     MetadataListResponse,

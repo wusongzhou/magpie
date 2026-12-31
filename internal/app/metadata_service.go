@@ -111,8 +111,10 @@ type MetadataListResponse struct {
 }
 
 type MetadataService struct {
-	db       *gorm.DB
-	resStore *resource.Store
+	db             *gorm.DB
+	resStore       *resource.Store
+	pickExportPath func() (string, error)
+	pickImportPath func() (string, error)
 }
 
 func NewMetadataService(db *gorm.DB, resStore *resource.Store) *MetadataService {
