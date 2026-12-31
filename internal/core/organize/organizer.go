@@ -69,7 +69,11 @@ func (o *Organizer) PreviewPath(mf *model.MediaFile, meta *model.Metadata, lib *
 		return fsBackend.ResolveTargetPath(filepath.ToSlash(rel))
 	}
 
-	return ResolveTargetPath(lib.RootPath, lib.VideoTemplate, tctx, ext)
+	targetRoot := strings.TrimSpace(lib.OutputDir)
+	if targetRoot == "" {
+		targetRoot = lib.RootPath
+	}
+	return ResolveTargetPath(targetRoot, lib.VideoTemplate, tctx, ext)
 }
 
 func samePath(a, b string) bool {

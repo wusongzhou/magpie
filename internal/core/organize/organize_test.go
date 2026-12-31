@@ -199,4 +199,16 @@ func TestOrganizeFileEndToEndWithWatermark(t *testing.T) {
 	if mf.Status != "organized" || mf.Path != expectedVideo {
 		t.Fatalf("expected MediaFile updated in DB, got status=%s path=%s", mf.Status, mf.Path)
 	}
+
+	// Verify PreviewPath respects OutputDir when configured.
+	outDir := filepath.Join(tmpDir, "organized_out")
+	lib.OutputDir = outDir
+	preview, err := org.PreviewPath(&mf, &meta, &lib)
+	if err != nil {
+		t.Fatalf("PreviewPath with OutputDir failed: %v", err)
+	}
+	wantPreview := filepath.Join(outDir, "S1", "SSIS-001", "SSIS-001-C.mp4")
+	if preview != wantPreview {
+		t.Fatalf("PreviewPath with OutputDir = %q, want %q", preview, wantPreview)
+	}
 }

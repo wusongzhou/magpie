@@ -12,11 +12,12 @@ type Library struct {
 	Username          string    `gorm:"type:text;not null;default:''" json:"username"`
 	Password          string    `gorm:"type:text;not null;default:''" json:"password"`
 	RootPath          string    `gorm:"type:text;not null;index" json:"rootPath"`
+	OutputDir         string    `gorm:"type:text;not null;default:''" json:"outputDir"`
 	StrmOutputDir     string    `gorm:"type:text;not null;default:''" json:"strmOutputDir"`
 	Automation        string    `gorm:"type:text;not null;default:'scrape'" json:"automation"`
 	AutoOrganize      bool      `gorm:"not null;default:false" json:"autoOrganize"`
 	MoveMode          string    `gorm:"type:text;not null;default:'move'" json:"moveMode"`
-	VideoTemplate     string    `gorm:"type:text;not null;default:'{actor}/{number}/{number}'"`
+	VideoTemplate     string    `gorm:"type:text;not null;default:'{actor}/{number}/{number}[-CD{cd?}][-{sub?}]'"`
 	LinkMode          string    `gorm:"type:text;not null;default:''" json:"linkMode"`
 	LinkTemplate      string    `gorm:"type:text;not null;default:''" json:"linkTemplate"`
 	WriteNFO          bool      `gorm:"not null;default:true" json:"writeNfo"`

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -12,13 +13,14 @@ import (
 )
 
 type ActorItem struct {
-	ID        uint     `json:"id"`
-	Name      string   `json:"name"`
-	Gender    string   `json:"gender"`
-	Birthday  string   `json:"birthday"`
-	Overview  string   `json:"overview"`
-	Aliases   []string `json:"aliases"`
-	FilmCount int64    `json:"filmCount"`
+	ID             uint     `json:"id"`
+	Name           string   `json:"name"`
+	Gender         string   `json:"gender"`
+	Birthday       string   `json:"birthday"`
+	Overview       string   `json:"overview"`
+	Aliases        []string `json:"aliases"`
+	FilmCount      int64    `json:"filmCount"`
+	AvatarLocalURL string   `json:"avatarLocalUrl"`
 }
 
 type ActorDetail struct {
@@ -56,14 +58,38 @@ func (s *ActorService) List(keyword string) ([]ActorItem, error) {
 		aliasMap[al.ActorID] = append(aliasMap[al.ActorID], al.Name)
 	}
 
-	// Count films per actor name from metadata.actors JSON list.
+	// Count films and pick latest film cover as fallback portrait per actor name.
 	var metas []model.Metadata
-	_ = s.db.Select("id, actors").Find(&metas).Error
+	_ = s.db.Select("id, actors, poster_urls, thumb_urls").Order("release_date DESC, id DESC").Find(&metas).Error
 	filmCounts := make(map[string]int64)
+	fallbackCovers := make(map[string][]string)
 	for _, m := range metas {
 		for _, aName := range m.Actors {
 			filmCounts[aName]++
+			if _, exists := fallbackCovers[aName]; !exists {
+				cands := make([]string, 0, len(m.PosterURLs)+len(m.ThumbURLs))
+				cands = append(cands, m.PosterURLs...)
+				cands = append(cands, m.ThumbURLs...)
+				if len(cands) > 0 {
+					fallbackCovers[aName] = cands
+				}
+			}
 		}
+	}
+
+	var allURLs []string
+	for _, a := range actors {
+		allURLs = append(allURLs, a.ImageURLs...)
+		allURLs = append(allURLs, fallbackCovers[a.Name]...)
+	}
+	resLookup := s.resStore.LookupLocalURLs(allURLs)
+	pickLocal := func(urls []string) string {
+		for _, u := range urls {
+			if local, ok := resLookup[u]; ok && local != "" {
+				return local
+			}
+		}
+		return ""
 	}
 
 	kw := strings.ToLower(strings.TrimSpace(keyword))
@@ -87,16 +113,27 @@ func (s *ActorService) List(keyword string) ([]ActorItem, error) {
 				continue
 			}
 		}
+		avatar := pickLocal(a.ImageURLs)
+		if avatar == "" {
+			avatar = pickLocal(fallbackCovers[a.Name])
+		}
 		items = append(items, ActorItem{
-			ID:        a.ID,
-			Name:      a.Name,
-			Gender:    a.Gender,
-			Birthday:  a.Birthday,
-			Overview:  a.Overview,
-			Aliases:   aliases,
-			FilmCount: filmCounts[a.Name],
+			ID:             a.ID,
+			Name:           a.Name,
+			Gender:         a.Gender,
+			Birthday:       a.Birthday,
+			Overview:       a.Overview,
+			Aliases:        aliases,
+			FilmCount:      filmCounts[a.Name],
+			AvatarLocalURL: avatar,
 		})
 	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].FilmCount != items[j].FilmCount {
+			return items[i].FilmCount > items[j].FilmCount
+		}
+		return items[i].Name < items[j].Name
+	})
 	return items, nil
 }
 
@@ -119,7 +156,7 @@ func (s *ActorService) GetByID(id uint) (*ActorDetail, error) {
 	var allMetas []model.Metadata
 	_ = s.db.Order("release_date DESC, id DESC").Find(&allMetas).Error
 	var matchedMetas []model.Metadata
-	var urls []string
+	urls := append([]string{}, a.ImageURLs...)
 	for _, m := range allMetas {
 		for _, name := range m.Actors {
 			if name == a.Name {
@@ -137,15 +174,30 @@ func (s *ActorService) GetByID(id uint) (*ActorDetail, error) {
 		films = append(films, toMetadataItem(m, 0, resLookup, nil))
 	}
 
+	var avatar string
+	for _, u := range a.ImageURLs {
+		if local, ok := resLookup[u]; ok && local != "" {
+			avatar = local
+			break
+		}
+	}
+	if avatar == "" && len(films) > 0 {
+		avatar = films[0].PosterLocalURL
+		if avatar == "" {
+			avatar = films[0].ThumbLocalURL
+		}
+	}
+
 	return &ActorDetail{
 		Actor: ActorItem{
-			ID:        a.ID,
-			Name:      a.Name,
-			Gender:    a.Gender,
-			Birthday:  a.Birthday,
-			Overview:  a.Overview,
-			Aliases:   aliases,
-			FilmCount: int64(len(films)),
+			ID:             a.ID,
+			Name:           a.Name,
+			Gender:         a.Gender,
+			Birthday:       a.Birthday,
+			Overview:       a.Overview,
+			Aliases:        aliases,
+			FilmCount:      int64(len(films)),
+			AvatarLocalURL: avatar,
 		},
 		Films: films,
 	}, nil

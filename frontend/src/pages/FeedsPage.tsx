@@ -261,7 +261,7 @@ export default function FeedsPage() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>添加 RSS / Atom 订阅</DialogTitle>
+            <DialogTitle>添加订阅</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div>
@@ -277,7 +277,7 @@ export default function FeedsPage() {
               <Input
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://example.com/rss.xml"
+                placeholder="RSS/Atom 地址，或 JavDB / JavBus 演员页地址"
                 className="font-mono text-xs"
               />
             </div>

@@ -713,6 +713,31 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		if synced, syncErr := actor.SyncFromNames(m.db, meta.Actors, meta.ActorGenders); syncErr == nil {
 			meta.Actors = synced
 		}
+		actorImages := make(map[string]string)
+		for siteName, rm := range rawBySite {
+			if rm == nil {
+				continue
+			}
+			referer := ""
+			if st, ok := m.registry.Get(siteName); ok && st.SameOriginReferer() {
+				referer = rm.SourceURL
+			}
+			for _, ra := range rm.Actors {
+				imgURL := strings.TrimSpace(ra.ImageURL)
+				name := strings.TrimSpace(ra.Name)
+				if name == "" || imgURL == "" {
+					continue
+				}
+				if _, exists := actorImages[name]; exists {
+					continue
+				}
+				actorImages[name] = imgURL
+				if m.resStore != nil {
+					_, _ = m.resStore.Download(ctx, client, imgURL, referer)
+				}
+			}
+		}
+		actor.BackfillImages(m.db, actorImages)
 	}
 
 	m.updateTask(t, StatusRunning, 85, fmt.Sprintf("正在下载 %s 封面与资源...", number), "")

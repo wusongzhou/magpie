@@ -86,3 +86,33 @@ func backfillGender(db *gorm.DB, a *model.Actor, gender string) {
 	}
 	a.Gender = gender
 }
+
+// BackfillImages stores a scraped portrait URL on matching actors that do not yet have any image.
+// Uses Select("image_urls").Save to properly invoke GORM's JSON serializer.
+func BackfillImages(db *gorm.DB, images map[string]string) {
+	if db == nil || len(images) == 0 {
+		return
+	}
+	for rawName, imgURL := range images {
+		name := strings.TrimSpace(rawName)
+		imgURL = strings.TrimSpace(imgURL)
+		if name == "" || imgURL == "" {
+			continue
+		}
+		var a model.Actor
+		if err := db.Where("name = ?", name).First(&a).Error; err != nil {
+			var alias model.ActorAlias
+			if aliasErr := db.Where("name = ?", name).First(&alias).Error; aliasErr != nil {
+				continue
+			}
+			if err := db.First(&a, alias.ActorID).Error; err != nil {
+				continue
+			}
+		}
+		if len(a.ImageURLs) > 0 {
+			continue
+		}
+		a.ImageURLs = []string{imgURL}
+		_ = db.Select("image_urls").Save(&a).Error
+	}
+}

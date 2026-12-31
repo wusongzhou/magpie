@@ -193,7 +193,14 @@ func (s *JavBusSite) parseDetail(body []byte, baseURL, pageURL string) (*scraper
 	var actors []scraper.RawActor
 	doc.Find("div.star-name a").Each(func(_ int, sel *goquery.Selection) {
 		if name := scraper.CleanText(sel.Text()); name != "" {
-			actors = append(actors, scraper.RawActor{Name: name, Gender: "unknown"})
+			var imgURL string
+			if src, ok := sel.Closest("div.star-box, li").Find("img").First().Attr("src"); ok {
+				src = strings.TrimSpace(src)
+				if src != "" && !strings.Contains(strings.ToLower(src), "nowprinting") {
+					imgURL = scraper.ResolveURL(pageURL, src)
+				}
+			}
+			actors = append(actors, scraper.RawActor{Name: name, Gender: "unknown", ImageURL: imgURL})
 		}
 	})
 

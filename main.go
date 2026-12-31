@@ -167,9 +167,11 @@ func main() {
 			if err != nil {
 				return "", err
 			}
+			client = scraper.WrapWithUserAgent(client, cfg.Network.UserAgent)
 			newCnt, scrapeCnt := 0, 0
 			for i := range feeds {
-				if r, fErr := feedPoller.FetchFeed(ctx, &feeds[i], client); fErr == nil && r != nil {
+				cookies := feed.MatchSiteCookies(feeds[i].URL, cfg.Scraping.SiteCookies, cfg.Scraping.SiteMirrors)
+				if r, fErr := feedPoller.FetchFeedWithCookies(ctx, &feeds[i], client, cookies); fErr == nil && r != nil {
 					newCnt += r.NewItems
 					scrapeCnt += r.QueuedScrape
 				}

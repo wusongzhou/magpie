@@ -26,6 +26,7 @@ type LibraryItem struct {
 	Username      string   `json:"username"`
 	HasPassword   bool     `json:"hasPassword"`
 	RootPath      string   `json:"rootPath"`
+	OutputDir     string   `json:"outputDir"`
 	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
@@ -48,6 +49,7 @@ type CreateLibraryRequest struct {
 	Username      string   `json:"username"`
 	Password      string   `json:"password"`
 	RootPath      string   `json:"rootPath"`
+	OutputDir     string   `json:"outputDir"`
 	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
@@ -65,6 +67,7 @@ type UpdateLibraryRequest struct {
 	Username      string   `json:"username"`
 	Password      string   `json:"password"`
 	RootPath      string   `json:"rootPath"`
+	OutputDir     string   `json:"outputDir"`
 	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
@@ -150,6 +153,7 @@ func toLibraryItem(l model.Library, fileCount int64) LibraryItem {
 		Username:      l.Username,
 		HasPassword:   l.Password != "",
 		RootPath:      l.RootPath,
+		OutputDir:     l.OutputDir,
 		StrmOutputDir: l.StrmOutputDir,
 		Automation:    l.Automation,
 		AutoOrganize:  l.AutoOrganize,
@@ -211,6 +215,10 @@ func (s *LibraryService) Create(req CreateLibraryRequest) (*LibraryItem, error) 
 	if strmDir != "" {
 		strmDir = filepath.Clean(strmDir)
 	}
+	outputDir := strings.TrimSpace(req.OutputDir)
+	if outputDir != "" {
+		outputDir = filepath.Clean(outputDir)
+	}
 
 	var cleanPath string
 	var defaultName string
@@ -262,7 +270,7 @@ func (s *LibraryService) Create(req CreateLibraryRequest) (*LibraryItem, error) 
 	}
 	videoTemplate := strings.TrimSpace(req.VideoTemplate)
 	if videoTemplate == "" {
-		videoTemplate = "{studio}/{number}/{number}[-CD{cd?}][-{sub?}]"
+		videoTemplate = "{actor}/{number}/{number}[-CD{cd?}][-{sub?}]"
 	}
 	copyRes := req.CopyResources
 	if len(copyRes) == 0 {
@@ -277,6 +285,7 @@ func (s *LibraryService) Create(req CreateLibraryRequest) (*LibraryItem, error) 
 		Username:      username,
 		Password:      password,
 		RootPath:      cleanPath,
+		OutputDir:     outputDir,
 		StrmOutputDir: strmDir,
 		Automation:    automation,
 		AutoOrganize:  req.AutoOrganize,
@@ -327,6 +336,12 @@ func (s *LibraryService) Update(id uint, req UpdateLibraryRequest) (*LibraryItem
 		lib.StrmOutputDir = filepath.Clean(strmDir)
 	} else {
 		lib.StrmOutputDir = ""
+	}
+	outputDir := strings.TrimSpace(req.OutputDir)
+	if outputDir != "" {
+		lib.OutputDir = filepath.Clean(outputDir)
+	} else {
+		lib.OutputDir = ""
 	}
 	if auto := strings.TrimSpace(req.Automation); auto != "" {
 		lib.Automation = auto

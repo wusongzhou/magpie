@@ -28,6 +28,18 @@ export default function App() {
     })();
   }, []);
 
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      const sel = window.getSelection()?.toString().trim();
+      if (sel) return;
+      e.preventDefault();
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
   return (
     <MotionConfig reducedMotion="user">
       <HashRouter>
@@ -43,6 +55,7 @@ export default function App() {
             <Route path="/" element={<LibraryPage />} />
             <Route path="/metadata/:id" element={<DetailPage />} />
             <Route path="/actors" element={<ActorsPage />} />
+            <Route path="/actors/:id" element={<ActorsPage />} />
             <Route path="/libraries" element={<MediaLibrariesPage />} />
             <Route path="/feeds" element={<FeedsPage />} />
             <Route path="/tasks" element={<TasksPage />} />

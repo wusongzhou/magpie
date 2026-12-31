@@ -160,7 +160,7 @@ func TestServicesEndToEnd(t *testing.T) {
 	}
 
 	preview, err := libSvc.PreviewOrganizePath(mf.ID)
-	if err != nil || !strings.Contains(preview, "Prestige") || !strings.Contains(preview, "ABP-123.mp4") {
+	if err != nil || !strings.Contains(preview, "Alice") || !strings.Contains(preview, "ABP-123.mp4") {
 		t.Fatalf("unexpected organize preview: err=%v path=%q", err, preview)
 	}
 

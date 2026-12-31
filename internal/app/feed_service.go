@@ -154,7 +154,9 @@ func (s *FeedService) FetchNow(id uint) (*feed.FetchResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.poller.FetchFeed(context.Background(), &f, client)
+	client = scraper.WrapWithUserAgent(client, cfg.Network.UserAgent)
+	cookies := feed.MatchSiteCookies(f.URL, cfg.Scraping.SiteCookies, cfg.Scraping.SiteMirrors)
+	return s.poller.FetchFeedWithCookies(context.Background(), &f, client, cookies)
 }
 
 func (s *FeedService) ListItems(feedID uint, limit int) ([]FeedItemDTO, error) {

@@ -33,6 +33,7 @@ export interface ActorItem {
     "overview": string;
     "aliases": string[] | null;
     "filmCount": number;
+    "avatarLocalUrl": string;
 }
 
 export interface AppInfo {
@@ -59,6 +60,7 @@ export interface CreateLibraryRequest {
     "username": string;
     "password": string;
     "rootPath": string;
+    "outputDir": string;
     "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;
@@ -120,6 +122,7 @@ export interface LibraryItem {
     "username": string;
     "hasPassword": boolean;
     "rootPath": string;
+    "outputDir": string;
     "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;
@@ -335,6 +338,7 @@ export interface UpdateLibraryRequest {
     "username": string;
     "password": string;
     "rootPath": string;
+    "outputDir": string;
     "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;

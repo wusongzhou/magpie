@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus, Search } from "lucide-react";
+import { Plus, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { LibraryUpdated, MetadataUpdated } from "../../bindings/events";
@@ -67,6 +67,20 @@ const SOURCE_LABELS: Record<string, string> = {
   smb: "SMB",
 };
 
+const MOVE_MODE_LABELS: Record<string, string> = {
+  move: "移动",
+  copy: "复制",
+  hardlink: "硬链接",
+  symlink: "软链接",
+  strm: "STRM 索引",
+};
+
+const AUTOMATION_LABELS: Record<string, string> = {
+  none: "关闭",
+  watch: "仅监控关联",
+  scrape: "自动刮削",
+};
+
 function formatLibraryLocation(lib: LibraryItem): string {
   const st = lib.sourceType || "local";
   if (st === "webdav") {
@@ -89,6 +103,7 @@ interface LibraryFormState {
   username: string;
   password: string;
   rootPath: string;
+  outputDir: string;
   strmOutputDir: string;
   automation: string;
   autoOrganize: boolean;
@@ -107,11 +122,12 @@ const defaultLibForm: LibraryFormState = {
   username: "",
   password: "",
   rootPath: "",
+  outputDir: "",
   strmOutputDir: "",
   automation: "scrape",
   autoOrganize: false,
   moveMode: "move",
-  videoTemplate: "{studio}/{number}/{number}[-CD{cd?}][-{sub?}]",
+  videoTemplate: "{actor}/{number}/{number}[-CD{cd?}][-{sub?}]",
   writeNfo: true,
   copyResources: ["poster", "thumb"],
   minFileSizeMB: 0,
@@ -124,6 +140,7 @@ export default function MediaLibrariesPage() {
   const [files, setFiles] = useState<MediaFileItem[]>([]);
   const [loadingLibs, setLoadingLibs] = useState(true);
   const [loadingFiles, setLoadingFiles] = useState(true);
+  const [rescanning, setRescanning] = useState(false);
   const [filesTotal, setFilesTotal] = useState(0);
   const [filterLibId, setFilterLibId] = useState<number>(0);
   const [filterStatus, setFilterStatus] = useState<string>("");
@@ -222,6 +239,7 @@ export default function MediaLibrariesPage() {
       username: lib.username || "",
       password: "",
       rootPath: lib.rootPath,
+      outputDir: lib.outputDir || "",
       strmOutputDir: lib.strmOutputDir || "",
       automation: lib.automation,
       autoOrganize: lib.autoOrganize,
@@ -246,6 +264,7 @@ export default function MediaLibrariesPage() {
         username: libForm.username,
         password: libForm.password,
         rootPath: libForm.rootPath,
+        outputDir: libForm.outputDir.trim(),
         strmOutputDir: libForm.strmOutputDir,
         automation: libForm.automation,
         autoOrganize: libForm.autoOrganize,
@@ -298,6 +317,7 @@ export default function MediaLibrariesPage() {
           username: libForm.username,
           password: libForm.password,
           rootPath: libForm.rootPath,
+          outputDir: libForm.outputDir.trim(),
           strmOutputDir: libForm.strmOutputDir,
           automation: libForm.automation,
           autoOrganize: libForm.autoOrganize,
@@ -318,6 +338,7 @@ export default function MediaLibrariesPage() {
           username: libForm.username,
           password: libForm.password,
           rootPath: libForm.rootPath,
+          outputDir: libForm.outputDir.trim(),
           strmOutputDir: libForm.strmOutputDir,
           automation: libForm.automation,
           autoOrganize: libForm.autoOrganize,
@@ -451,13 +472,52 @@ export default function MediaLibrariesPage() {
     }
   };
 
+  const handleRescanAll = async (targetLibId?: number) => {
+    const targets =
+      targetLibId && targetLibId > 0 ? libraries.filter((l) => l.id === targetLibId) : libraries;
+    if (targets.length === 0) return;
+    setRescanning(true);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((l) => LibraryService.ScanLibrary(l.id)),
+      );
+      const okCount = results.filter((r) => r.status === "fulfilled").length;
+      if (okCount > 0) {
+        toast.success(
+          targets.length === 1
+            ? `已入队重新扫描「${targets[0].name}」`
+            : `已入队重新扫描 ${okCount} 个目录`,
+        );
+      } else {
+        toast.error("重新扫描入队失败");
+      }
+      await Promise.all([loadLibraries(), loadFiles()]);
+    } catch (err) {
+      toast.error(`重新扫描失败: ${String(err)}`);
+    } finally {
+      setRescanning(false);
+    }
+  };
+
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const selectableIds = files.filter((f) => Boolean(f.metadataId)).map((f) => f.id);
+  const allSelectableChecked =
+    selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectAll = () => {
+    if (allSelectableChecked) {
+      setSelectedIds((prev) => prev.filter((id) => !selectableIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...selectableIds])));
+    }
+  };
+
   return (
     <div>
-      <div className="flex items-end justify-between border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
           <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">媒体库</h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -466,10 +526,20 @@ export default function MediaLibrariesPage() {
             <span>{filesTotal} 文件</span>
           </div>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-3.5 w-3.5" />
-          添加目录
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void handleRescanAll()}
+            disabled={rescanning || libraries.length === 0}
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", rescanning && "animate-spin")} />
+            重新扫描
+          </Button>
+          <Button onClick={openCreate}>
+            <Plus className="h-3.5 w-3.5" />
+            添加目录
+          </Button>
+        </div>
       </div>
 
       <div className="mt-6">
@@ -508,34 +578,48 @@ export default function MediaLibrariesPage() {
                 <TableBody>
                   {libraries.map((lib) => (
                     <TableRow key={lib.id}>
-                      <TableCell className="font-medium">
+                      <TableCell className="whitespace-nowrap font-medium">
                         <div className="flex items-center gap-2">
                           <span>{lib.name}</span>
-                          <span className="rounded border border-border bg-secondary/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="rounded border border-border bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             {SOURCE_LABELS[lib.sourceType || "local"] ?? "本地"}
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell
-                        className="max-w-[320px] truncate font-mono text-xs text-muted-foreground"
-                        title={formatLibraryLocation(lib)}
-                      >
-                        {formatLibraryLocation(lib)}
+                      <TableCell className="max-w-[320px]">
+                        <div
+                          className="truncate font-mono text-xs text-muted-foreground"
+                          title={formatLibraryLocation(lib)}
+                        >
+                          {formatLibraryLocation(lib)}
+                        </div>
+                        {lib.outputDir && (
+                          <div
+                            className="truncate font-mono text-[11px] text-muted-foreground/75"
+                            title={`输出目录：${lib.outputDir}`}
+                          >
+                            → {lib.outputDir}
+                          </div>
+                        )}
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{lib.automation}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {lib.moveMode}
-                        {lib.autoOrganize ? " · auto" : ""}
+                      <TableCell className="whitespace-nowrap text-xs text-foreground">
+                        {AUTOMATION_LABELS[lib.automation] ?? lib.automation}
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{lib.fileCount}</TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        {MOVE_MODE_LABELS[lib.moveMode] ?? lib.moveMode}
+                        {lib.autoOrganize ? " · 自动" : ""}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-xs tabular-nums">
+                        {lib.fileCount}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
                         <div className="inline-flex items-center gap-3 text-xs">
                           <button
                             type="button"
                             onClick={() => void handleScan(lib)}
                             className="text-foreground hover:text-accent cursor-pointer"
                           >
-                            扫描
+                            重新扫描
                           </button>
                           <button
                             type="button"
@@ -608,11 +692,22 @@ export default function MediaLibrariesPage() {
                 </div>
               </div>
 
-              {selectedIds.length > 0 && (
-                <Button size="sm" onClick={() => void handleOrganize(selectedIds)}>
-                  整理所选 ({selectedIds.length})
+              <div className="flex items-center gap-2">
+                {selectedIds.length > 0 && (
+                  <Button size="sm" onClick={() => void handleOrganize(selectedIds)}>
+                    整理所选 ({selectedIds.length})
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleRescanAll(filterLibId)}
+                  disabled={rescanning || libraries.length === 0}
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", rescanning && "animate-spin")} />
+                  重新扫描
                 </Button>
-              )}
+              </div>
             </div>
 
             {loadingFiles && files.length === 0 ? (
@@ -626,13 +721,20 @@ export default function MediaLibrariesPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-10" />
+                      <TableHead className="w-10">
+                        <Checkbox
+                          disabled={selectableIds.length === 0}
+                          checked={allSelectableChecked}
+                          onCheckedChange={toggleSelectAll}
+                          aria-label="全选可整理文件"
+                        />
+                      </TableHead>
                       <TableHead>文件</TableHead>
-                      <TableHead>大小</TableHead>
-                      <TableHead>标记</TableHead>
-                      <TableHead>关联档案</TableHead>
-                      <TableHead>状态</TableHead>
-                      <TableHead className="text-right">操作</TableHead>
+                      <TableHead className="whitespace-nowrap">大小</TableHead>
+                      <TableHead className="whitespace-nowrap">标记</TableHead>
+                      <TableHead className="whitespace-nowrap">关联档案</TableHead>
+                      <TableHead className="whitespace-nowrap">状态</TableHead>
+                      <TableHead className="whitespace-nowrap text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -648,6 +750,12 @@ export default function MediaLibrariesPage() {
                               ? "无码"
                               : "",
                       ].filter(Boolean);
+                      const statusDotClass =
+                        file.status === "organized"
+                          ? "bg-emerald-700"
+                          : file.status === "linked"
+                            ? "bg-accent"
+                            : "bg-muted-foreground/50";
                       return (
                         <TableRow key={file.id}>
                           <TableCell>
@@ -668,13 +776,26 @@ export default function MediaLibrariesPage() {
                               {file.libraryName}
                             </span>
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
                             {formatBytes(file.fileSize)}
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            {flags.length > 0 ? flags.join(" · ") : "—"}
+                          <TableCell className="whitespace-nowrap">
+                            {flags.length > 0 ? (
+                              <div className="flex items-center gap-1">
+                                {flags.map((flag) => (
+                                  <span
+                                    key={flag}
+                                    className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                  >
+                                    {flag}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             {file.metadataId ? (
                               <button
                                 type="button"
@@ -689,10 +810,13 @@ export default function MediaLibrariesPage() {
                               </span>
                             )}
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {FILE_STATUS_LABELS[file.status] ?? FILE_STATUS_LABELS.pending}
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className={cn("h-1.5 w-1.5 rounded-full", statusDotClass)} />
+                              {FILE_STATUS_LABELS[file.status] ?? FILE_STATUS_LABELS.pending}
+                            </span>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="whitespace-nowrap text-right">
                             <div className="inline-flex items-center gap-3 text-xs">
                               <button
                                 type="button"
@@ -966,22 +1090,52 @@ export default function MediaLibrariesPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="move">
-                      {libForm.sourceType === "local" ? "move" : "move (远程移动)"}
+                      {libForm.sourceType === "local" ? "移动（直接归档原文件）" : "远程移动"}
                     </SelectItem>
                     {libForm.sourceType === "local" && (
                       <>
-                        <SelectItem value="copy">copy</SelectItem>
-                        <SelectItem value="hardlink">hardlink</SelectItem>
-                        <SelectItem value="symlink">symlink</SelectItem>
+                        <SelectItem value="copy">复制（保留原文件）</SelectItem>
+                        <SelectItem value="hardlink">硬链接（不占双倍空间，适合做种）</SelectItem>
+                        <SelectItem value="symlink">软链接（符号链接）</SelectItem>
                       </>
                     )}
                     <SelectItem value="strm">
-                      {libForm.sourceType === "local" ? "strm" : "strm (本地生成)"}
+                      {libForm.sourceType === "local" ? "STRM 索引" : "本地生成 STRM"}
                     </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
+
+            {libForm.sourceType === "local" && (
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">
+                  整理输出目录（留空则在当前媒体库目录内整理）
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={libForm.outputDir}
+                    onChange={(e) => setLibForm({ ...libForm, outputDir: e.target.value })}
+                    placeholder="D:\Emby\Library（可选）"
+                    className="flex-1 font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void LibraryService.PickDirectory()
+                        .then((dir) => {
+                          if (dir) setLibForm((prev) => ({ ...prev, outputDir: dir }));
+                        })
+                        .catch(() => {})
+                    }
+                  >
+                    浏览
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {libForm.sourceType !== "local" && libForm.moveMode === "strm" && (
               <div>
@@ -1020,6 +1174,27 @@ export default function MediaLibrariesPage() {
                 onChange={(e) => setLibForm({ ...libForm, videoTemplate: e.target.value })}
                 className="font-mono text-xs"
               />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[
+                  { label: "按演员+番号", tpl: "{actor}/{number}/{number}[-CD{cd?}][-{sub?}]" },
+                  { label: "按番号", tpl: "{number}/{number}[-CD{cd?}][-{sub?}]" },
+                  { label: "按年份+番号", tpl: "{year}/{number}/{number}[-CD{cd?}][-{sub?}]" },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setLibForm({ ...libForm, videoTemplate: preset.tpl })}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer",
+                      libForm.videoTemplate === preset.tpl
+                        ? "border-accent bg-accent/12 text-accent"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">

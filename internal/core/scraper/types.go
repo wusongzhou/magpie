@@ -43,8 +43,9 @@ var (
 )
 
 type RawActor struct {
-	Name   string `json:"name"`
-	Gender string `json:"gender,omitempty"`
+	Name     string `json:"name"`
+	Gender   string `json:"gender,omitempty"`
+	ImageURL string `json:"imageUrl,omitempty"`
 }
 
 type RawMetadata struct {
