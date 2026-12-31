@@ -14,6 +14,13 @@ import type { Config } from "../../bindings/magpie/internal/core/config";
 import { Button } from "../components/ui/button";
 import { Input, NativeSelect } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
+import { AcpSection } from "../components/settings/AcpSection";
+import { ConnectivitySection } from "../components/settings/ConnectivitySection";
+import {
+  CONTENT_TYPES,
+  toStringArrayRecord,
+  toStringRecord,
+} from "../lib/constants";
 import { cn } from "../lib/utils";
 
 interface SettingsPageProps {
@@ -46,16 +53,6 @@ interface SettingsState {
   acpArgs: string;
   acpEnv: string;
 }
-
-const CONTENT_TYPES = [
-  { key: "censored", label: "有码" },
-  { key: "uncensored", label: "无码" },
-  { key: "fc2", label: "FC2" },
-  { key: "amateur", label: "素人" },
-  { key: "chinese", label: "国产" },
-  { key: "western", label: "欧美" },
-  { key: "hentai", label: "里番" },
-];
 
 const DOWNLOAD_OPTIONS = [
   { value: "poster", label: "海报" },
@@ -113,35 +110,19 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         setSites(siteList ?? []);
         setAcpPresets(presetList ?? []);
         const fp = cfg.scraping.fieldPriority ?? {};
-        const toStringMap = (m?: { [_: string]: string | undefined } | null): Record<string, string> => {
-          const out: Record<string, string> = {};
-          if (!m) return out;
-          for (const [k, v] of Object.entries(m)) {
-            if (typeof v === "string") out[k] = v;
-          }
-          return out;
-        };
-        const toRoutesMap = (m?: { [_: string]: string[] | null | undefined } | null): Record<string, string[]> => {
-          const out: Record<string, string[]> = {};
-          if (!m) return out;
-          for (const [k, v] of Object.entries(m)) {
-            out[k] = Array.isArray(v) ? v : [];
-          }
-          return out;
-        };
         setState({
           closeToTray: cfg.app.closeToTray,
           proxyUrl: cfg.network.proxyUrl,
           timeoutSeconds: cfg.network.timeoutSeconds,
           siteOrder: cfg.scraping.siteOrder ?? ["dmm", "javdb", "javbus", "jav321"],
-          contentRoutes: toRoutesMap(cfg.scraping.contentRoutes),
+          contentRoutes: toStringArrayRecord(cfg.scraping.contentRoutes),
           titlePriority: fp["title"] ?? [],
           posterPriority: fp["poster"] ?? [],
           actorsPriority: fp["actors"] ?? [],
           tagsPriority: fp["tags"] ?? [],
-          siteCookies: toStringMap(cfg.scraping.siteCookies),
-          siteTokens: toStringMap(cfg.scraping.siteTokens),
-          siteMirrors: toStringMap(cfg.scraping.siteMirrors),
+          siteCookies: toStringRecord(cfg.scraping.siteCookies),
+          siteTokens: toStringRecord(cfg.scraping.siteTokens),
+          siteMirrors: toStringRecord(cfg.scraping.siteMirrors),
           downloadResources: cfg.scraping.downloadResources ?? [],
           watermarkEnabled: cfg.watermark?.enabled ?? false,
           watermarkPosition: cfg.watermark?.position ?? "top-left",
@@ -153,7 +134,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           acpPreset: cfg.acp?.preset ?? "codebuddy",
           acpCommand: cfg.acp?.command ?? "codebuddy",
           acpArgs: (cfg.acp?.args ?? []).join(" "),
-          acpEnv: Object.entries(toStringMap(cfg.acp?.env))
+          acpEnv: Object.entries(toStringRecord(cfg.acp?.env))
             .map(([k, v]) => `${k}=${v}`)
             .join("\n"),
         });
@@ -635,71 +616,16 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         </section>
 
         {/* 5. Site Connectivity Diagnostics */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
-          <div className="md:col-span-4">
-            <h2 className="font-serif text-xl font-normal text-foreground">站点连通性</h2>
-          </div>
-          <div className="space-y-5 md:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void handleTestBatch(state.contentRoutes[activeRouteType] ?? [])
-                  }
-                  disabled={testingBatch}
-                >
-                  {testingBatch ? "测试中..." : "测试当前路由"}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void handleTestBatch([])}
-                  disabled={testingBatch}
-                >
-                  {testingBatch ? "测试中..." : `测试全部 ${sites.length} 站`}
-                </Button>
-              </div>
-              {batchResults.length > 0 && (
-                <span className="font-mono text-xs text-muted-foreground">
-                  可达 {batchResults.filter((r) => r.ok).length} / {batchResults.length}
-                </span>
-              )}
-            </div>
-
-            {batchResults.length > 0 && (
-              <div className="grid grid-cols-1 gap-x-8 gap-y-2 border-t border-border pt-4 sm:grid-cols-2">
-                {batchResults.map((res) => (
-                  <button
-                    key={res.site}
-                    type="button"
-                    title={`${res.url}（点击重测）`}
-                    onClick={() => void handleTestSite(res.site)}
-                    className="flex items-center justify-between gap-3 border-b border-border/50 py-2 text-left transition-colors hover:bg-muted/30 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 truncate text-xs text-foreground">
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 shrink-0 rounded-full",
-                          res.ok ? "bg-emerald-600" : "bg-destructive",
-                        )}
-                      />
-                      <span className="truncate">{res.displayName}</span>
-                    </span>
-                    <span
-                      className={cn(
-                        "max-w-[170px] truncate font-mono text-[11px]",
-                        res.ok ? "text-muted-foreground" : "text-destructive",
-                      )}
-                    >
-                      {res.message}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+        <ConnectivitySection
+          totalSites={sites.length}
+          testingBatch={testingBatch}
+          results={batchResults}
+          onTestRoute={() =>
+            void handleTestBatch(state.contentRoutes[activeRouteType] ?? [])
+          }
+          onTestAll={() => void handleTestBatch([])}
+          onRetestOne={(siteName) => void handleTestSite(siteName)}
+        />
 
         {/* 6. Site Mirrors & Credentials */}
         <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
@@ -801,81 +727,24 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         </section>
 
         {/* 6. ACP Assistant */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
-          <div className="md:col-span-4">
-            <h2 className="font-serif text-xl font-normal text-foreground">ACP 助理</h2>
-          </div>
-          <div className="space-y-5 md:col-span-8">
-            <div className="flex flex-wrap gap-2">
-              {acpPresets.map((p) => {
-                const active = state.acpPreset === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() =>
-                      setState((prev) => ({
-                        ...prev,
-                        acpPreset: p.id,
-                        acpCommand: p.id === "custom" ? prev.acpCommand : p.command,
-                        acpArgs: p.id === "custom" ? prev.acpArgs : (p.args ?? []).join(" "),
-                      }))
-                    }
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
-                      active
-                        ? "border-accent bg-accent/12 text-accent"
-                        : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
-                    )}
-                  >
-                    <span>{p.name}</span>
-                    {p.id !== "custom" && (
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 rounded-full",
-                          p.installed ? "bg-emerald-600" : "bg-muted-foreground/40",
-                        )}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-              <div>
-                <label className="mb-2 block text-xs text-muted-foreground">启动命令</label>
-                <Input
-                  value={state.acpCommand}
-                  onChange={(e) => setState({ ...state, acpCommand: e.target.value })}
-                  placeholder="codebuddy"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-2 block text-xs text-muted-foreground">命令参数</label>
-                <Input
-                  value={state.acpArgs}
-                  onChange={(e) => setState({ ...state, acpArgs: e.target.value })}
-                  placeholder="--acp"
-                  className="font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-2 block text-xs text-muted-foreground">
-                附加环境变量（每行 KEY=VALUE）
-              </label>
-              <Input
-                value={state.acpEnv}
-                onChange={(e) => setState({ ...state, acpEnv: e.target.value })}
-                placeholder="可选"
-                className="font-mono text-xs"
-              />
-            </div>
-          </div>
-        </section>
+        <AcpSection
+          presets={acpPresets}
+          preset={state.acpPreset}
+          command={state.acpCommand}
+          args={state.acpArgs}
+          env={state.acpEnv}
+          onSelectPreset={(p) =>
+            setState((prev) => ({
+              ...prev,
+              acpPreset: p.id,
+              acpCommand: p.id === "custom" ? prev.acpCommand : p.command,
+              acpArgs: p.id === "custom" ? prev.acpArgs : (p.args ?? []).join(" "),
+            }))
+          }
+          onChangeCommand={(val) => setState({ ...state, acpCommand: val })}
+          onChangeArgs={(val) => setState({ ...state, acpArgs: val })}
+          onChangeEnv={(val) => setState({ ...state, acpEnv: val })}
+        />
 
         {/* 7. Colophon / Maintenance */}
         {appInfo && (

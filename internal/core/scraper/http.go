@@ -44,16 +44,24 @@ func NewTLSClient(proxyURL string, timeoutSeconds int) (HTTPClient, error) {
 	return &tlsHTTPClient{client: c}, nil
 }
 
-func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
-	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodGet, rawURL, nil)
+func (c *tlsHTTPClient) doRequest(
+	ctx context.Context,
+	method string,
+	rawURL string,
+	body io.Reader,
+	defaultHeaders map[string]string,
+	headers map[string]string,
+	cookies map[string]string,
+) (*HTTPResponse, error) {
+	req, err := fhttp.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build %s request: %w", method, err)
 	}
 
 	req.Header.Set("User-Agent", defaultUserAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-
+	for k, v := range defaultHeaders {
+		req.Header.Set(k, v)
+	}
 	for k, v := range headers {
 		if strings.TrimSpace(v) != "" {
 			req.Header.Set(k, v)
@@ -75,13 +83,13 @@ func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[stri
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("http get %s: %w", rawURL, err)
+		return nil, fmt.Errorf("http %s %s: %w", strings.ToLower(method), rawURL, err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("read response %s: %w", rawURL, err)
+		return nil, fmt.Errorf("read %s response %s: %w", strings.ToLower(method), rawURL, err)
 	}
 
 	stdHeaders := make(http.Header, len(resp.Header))
@@ -98,10 +106,17 @@ func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[stri
 
 	return &HTTPResponse{
 		StatusCode: resp.StatusCode,
-		Body:       body,
+		Body:       respBody,
 		FinalURL:   finalURL,
 		Headers:    stdHeaders,
 	}, nil
+}
+
+func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	return c.doRequest(ctx, fhttp.MethodGet, rawURL, nil, map[string]string{
+		"Accept":          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+		"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+	}, headers, cookies)
 }
 
 func (c *tlsHTTPClient) PostForm(ctx context.Context, rawURL string, data map[string]string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
@@ -109,64 +124,11 @@ func (c *tlsHTTPClient) PostForm(ctx context.Context, rawURL string, data map[st
 	for k, v := range data {
 		vals.Set(k, v)
 	}
-	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, rawURL, strings.NewReader(vals.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("build post request: %w", err)
-	}
-
-	req.Header.Set("User-Agent", defaultUserAgent)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "ja,zh-CN;q=0.9,en;q=0.8")
-
-	for k, v := range headers {
-		if strings.TrimSpace(v) != "" {
-			req.Header.Set(k, v)
-		}
-	}
-
-	if len(cookies) > 0 {
-		parts := make([]string, 0, len(cookies))
-		for k, v := range cookies {
-			k = strings.TrimSpace(k)
-			if k != "" {
-				parts = append(parts, k+"="+v)
-			}
-		}
-		if len(parts) > 0 {
-			req.Header.Set("Cookie", strings.Join(parts, "; "))
-		}
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http post %s: %w", rawURL, err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read post response %s: %w", rawURL, err)
-	}
-
-	stdHeaders := make(http.Header, len(resp.Header))
-	for k, vals := range resp.Header {
-		cp := make([]string, len(vals))
-		copy(cp, vals)
-		stdHeaders[k] = cp
-	}
-
-	finalURL := rawURL
-	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = resp.Request.URL.String()
-	}
-
-	return &HTTPResponse{
-		StatusCode: resp.StatusCode,
-		Body:       body,
-		FinalURL:   finalURL,
-		Headers:    stdHeaders,
-	}, nil
+	return c.doRequest(ctx, fhttp.MethodPost, rawURL, strings.NewReader(vals.Encode()), map[string]string{
+		"Content-Type":    "application/x-www-form-urlencoded",
+		"Accept":          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		"Accept-Language": "ja,zh-CN;q=0.9,en;q=0.8",
+	}, headers, cookies)
 }
 
 func (c *tlsHTTPClient) PostJSON(ctx context.Context, rawURL string, payload any, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
@@ -174,63 +136,10 @@ func (c *tlsHTTPClient) PostJSON(ctx context.Context, rawURL string, payload any
 	if err != nil {
 		return nil, fmt.Errorf("marshal json payload: %w", err)
 	}
-	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, rawURL, bytes.NewReader(encoded))
-	if err != nil {
-		return nil, fmt.Errorf("build post json request: %w", err)
-	}
-
-	req.Header.Set("User-Agent", defaultUserAgent)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-
-	for k, v := range headers {
-		if strings.TrimSpace(v) != "" {
-			req.Header.Set(k, v)
-		}
-	}
-
-	if len(cookies) > 0 {
-		parts := make([]string, 0, len(cookies))
-		for k, v := range cookies {
-			k = strings.TrimSpace(k)
-			if k != "" {
-				parts = append(parts, k+"="+v)
-			}
-		}
-		if len(parts) > 0 {
-			req.Header.Set("Cookie", strings.Join(parts, "; "))
-		}
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http post json %s: %w", rawURL, err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read post json response %s: %w", rawURL, err)
-	}
-
-	stdHeaders := make(http.Header, len(resp.Header))
-	for k, vals := range resp.Header {
-		cp := make([]string, len(vals))
-		copy(cp, vals)
-		stdHeaders[k] = cp
-	}
-
-	finalURL := rawURL
-	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = resp.Request.URL.String()
-	}
-
-	return &HTTPResponse{
-		StatusCode: resp.StatusCode,
-		Body:       body,
-		FinalURL:   finalURL,
-		Headers:    stdHeaders,
-	}, nil
+	return c.doRequest(ctx, fhttp.MethodPost, rawURL, bytes.NewReader(encoded), map[string]string{
+		"Content-Type": "application/json",
+		"Accept":       "application/json, text/plain, */*",
+	}, headers, cookies)
 }
 
 // DecodeEUCJP decodes an EUC-JP byte slice into UTF-8, replacing malformed bytes gracefully.

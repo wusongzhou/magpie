@@ -14,7 +14,8 @@ import (
 	"magpie/internal/model"
 )
 
-const AppVersion = "0.1.0"
+// AppVersion is injected at build time via -ldflags "-X magpie/internal/app.AppVersion=vX.Y.Z".
+var AppVersion = "0.1.0"
 
 type AppInfo struct {
 	Name      string `json:"name"`

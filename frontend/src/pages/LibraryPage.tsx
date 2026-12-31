@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { NativeSelect, Textarea } from "../components/ui/input";
+import { CONTENT_TYPES } from "../lib/constants";
 import { cn } from "../lib/utils";
 
 export default function LibraryPage() {
@@ -284,13 +285,11 @@ export default function LibraryPage() {
             className="h-8 w-24 rounded-full text-xs"
           >
             <option value="">全部类型</option>
-            <option value="censored">有码</option>
-            <option value="uncensored">无码</option>
-            <option value="fc2">FC2</option>
-            <option value="amateur">素人</option>
-            <option value="chinese">国产</option>
-            <option value="western">欧美</option>
-            <option value="hentai">里番</option>
+            {CONTENT_TYPES.map((ct) => (
+              <option key={ct.key} value={ct.key}>
+                {ct.label}
+              </option>
+            ))}
           </NativeSelect>
           <NativeSelect
             value={sortBy}
@@ -338,6 +337,7 @@ export default function LibraryPage() {
                     <img
                       src={imgSrc}
                       alt={item.number}
+                      loading="lazy"
                       className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
                     />
                   ) : (

@@ -26,6 +26,16 @@ func (s *ThePornDBSite) DisplayName() string     { return "ThePornDB" }
 func (s *ThePornDBSite) DefaultBaseURL() string  { return "https://api.theporndb.net" }
 func (s *ThePornDBSite) SameOriginReferer() bool { return false }
 
+func (s *ThePornDBSite) ProbeSpec(baseURL string, token string) (string, map[string]string, string) {
+	if strings.TrimSpace(token) == "" {
+		return "", nil, "未配置 API Token"
+	}
+	return baseURL + "/auth/user", map[string]string{
+		"Authorization": "Bearer " + strings.TrimSpace(token),
+		"Accept":        "application/json",
+	}, ""
+}
+
 type tpdbMedia struct {
 	Full   string `json:"full"`
 	Large  string `json:"large"`

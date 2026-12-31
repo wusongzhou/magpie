@@ -28,6 +28,12 @@ func (s *HeyzoSite) DisplayName() string     { return "HEYZO" }
 func (s *HeyzoSite) DefaultBaseURL() string  { return "https://www.heyzo.com" }
 func (s *HeyzoSite) SameOriginReferer() bool { return false }
 
+func (s *HeyzoSite) ProbeSpec(baseURL string, _ string) (string, map[string]string, string) {
+	return baseURL + "/movie/0001", map[string]string{
+		"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+	}, ""
+}
+
 func (s *HeyzoSite) Fetch(ctx context.Context, client scraper.HTTPClient, number string, opts scraper.FetchOptions) (*scraper.RawMetadata, error) {
 	prefix, suffix, ok := strings.Cut(strings.TrimSpace(number), "-")
 	if !ok || !strings.EqualFold(prefix, "heyzo") || !reHeyzoID.MatchString(suffix) {

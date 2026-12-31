@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          $clean = $tag.TrimStart("v")
+          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Output "clean=$clean" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Run Go Tests (Zero CGO)
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
+
+      - name: Update Windows Version Info
+        run: |
+          $v = "${{ steps.ver.outputs.clean }}"
+          $parts = $v.Split("-")[0].Split(".")
+          $v4 = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+          $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
+          $info.fixed.file_version = $v4
+          $info.fixed.product_version = $v4
+          $info.info."0409".FileVersion = $v
+          $info.info."0409".ProductVersion = $v
+          $info | ConvertTo-Json -Depth 5 | Set-Content build/windows/info.json -Encoding UTF8
+
+      - name: Build Windows Production Binary
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out wails_windows_amd64.syso
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $tag = "${{ steps.ver.outputs.tag }}"
+          go build -tags production -trimpath -ldflags="-w -s -H windowsgui -X magpie/internal/app.AppVersion=$tag" -o dist/magpie.exe .
+          Remove-Item -Force -ErrorAction SilentlyContinue wails_windows_amd64.syso
+
+      - name: Package Release Archive & Checksums
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $zipName = "magpie-$tag-windows-amd64.zip"
+          Compress-Archive -Path dist/magpie.exe -DestinationPath "dist/$zipName" -Force
+          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Set-Content "dist/SHA256SUMS.txt" -Encoding ASCII
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Magpie ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.zip
+            dist/SHA256SUMS.txt

@@ -204,6 +204,10 @@ func (s *XCitySite) DisplayName() string     { return "XCity" }
 func (s *XCitySite) DefaultBaseURL() string  { return "https://xcity.jp" }
 func (s *XCitySite) SameOriginReferer() bool { return false }
 
+func (s *XCitySite) ProbeSpec(baseURL string, _ string) (string, map[string]string, string) {
+	return baseURL + "/main/", nil, ""
+}
+
 func (s *XCitySite) Fetch(ctx context.Context, client scraper.HTTPClient, number string, opts scraper.FetchOptions) (*scraper.RawMetadata, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
 	if baseURL == "" {

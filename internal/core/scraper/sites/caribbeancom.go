@@ -33,6 +33,10 @@ func (s *CaribbeanComSite) DisplayName() string     { return "Caribbeancom" }
 func (s *CaribbeanComSite) DefaultBaseURL() string  { return "https://www.caribbeancom.com" }
 func (s *CaribbeanComSite) SameOriginReferer() bool { return false }
 
+func (s *CaribbeanComSite) ProbeSpec(baseURL string, _ string) (string, map[string]string, string) {
+	return baseURL + "/index2.htm", nil, ""
+}
+
 func (s *CaribbeanComSite) Fetch(ctx context.Context, client scraper.HTTPClient, number string, opts scraper.FetchOptions) (*scraper.RawMetadata, error) {
 	val := strings.TrimSpace(number)
 	if !reCaribNumber.MatchString(val) {

@@ -190,27 +190,19 @@ func (s *ScrapeService) testSingleSite(site scraper.Site, cfg config.Config) Sit
 	}
 
 	headers := map[string]string{}
-	switch name {
-	case scraper.SiteThePornDB:
-		if token == "" {
+	if probeable, ok := site.(scraper.ProbeableSite); ok {
+		probeURL, probeHeaders, skipReason := probeable.ProbeSpec(baseURL, token)
+		if skipReason != "" {
 			res.OK = false
-			res.Message = "未配置 API Token"
+			res.Message = skipReason
 			return res
 		}
-		res.URL = baseURL + "/auth/user"
-		headers["Authorization"] = "Bearer " + token
-		headers["Accept"] = "application/json"
-	case scraper.SiteXCity:
-		res.URL = baseURL + "/main/"
-	case scraper.SiteCaribbeanCom:
-		res.URL = baseURL + "/index2.htm"
-	case scraper.SiteHeyzo:
-		res.URL = baseURL + "/movie/0001"
-		headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-	case scraper.SiteOnePondo, scraper.SiteTenMusume, scraper.SitePacoPacoMama, scraper.SiteMuramura:
-		res.URL = baseURL + "/dyn/phpauto/category.json"
-	default:
-		res.URL = baseURL + "/"
+		if probeURL != "" {
+			res.URL = probeURL
+		}
+		if probeHeaders != nil {
+			headers = probeHeaders
+		}
 	}
 
 	timeoutSec := cfg.Network.TimeoutSeconds

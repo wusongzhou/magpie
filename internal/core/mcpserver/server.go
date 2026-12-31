@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/actor"
 	"magpie/internal/model"
 )
 
@@ -498,6 +499,9 @@ func (s *Server) callTool(name string, args map[string]any) (string, bool) {
 		}
 		if _, exists := args["actors"]; exists {
 			row.Actors = strSliceArg(args, "actors")
+			if synced, syncErr := actor.SyncFromNames(s.backend.DB, row.Actors); syncErr == nil {
+				row.Actors = synced
+			}
 			locked["actors"] = true
 		}
 		if _, exists := args["tags"]; exists {

@@ -8,6 +8,7 @@ import type { Entry } from "../../bindings/magpie/internal/core/applog";
 import { Button } from "../components/ui/button";
 import { NativeSelect } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { cn } from "../lib/utils";
 
 const LEVELS = [
@@ -33,6 +34,7 @@ export default function LogsPage() {
   const [level, setLevel] = useState("");
   const [moduleName, setModuleName] = useState("");
   const [keyword, setKeyword] = useState("");
+  const debouncedKeyword = useDebouncedValue(keyword, 150);
   const [autoScroll, setAutoScroll] = useState(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -64,7 +66,7 @@ export default function LogsPage() {
   }, []);
 
   const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
+    const kw = debouncedKeyword.trim().toLowerCase();
     return entries.filter((e) => {
       if (level && e.level !== level) return false;
       if (moduleName && e.module !== moduleName) return false;
@@ -73,7 +75,7 @@ export default function LogsPage() {
       }
       return true;
     });
-  }, [entries, level, moduleName, keyword]);
+  }, [entries, level, moduleName, debouncedKeyword]);
 
   useEffect(() => {
     if (autoScroll) {

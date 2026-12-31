@@ -510,49 +510,96 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		}
 	}
 
-	var siteErrors []string
-	hitCount := 0
+	type siteResult struct {
+		site    scraper.Site
+		rm      *scraper.RawMetadata
+		cached  bool
+		errText string
+	}
+
+	results := make([]siteResult, len(targetSites))
+	const maxSiteConcurrency = 4
+	sem := make(chan struct{}, maxSiteConcurrency)
+	var siteWG sync.WaitGroup
+	var completed int
+	var progressMu sync.Mutex
 
 	for i, site := range targetSites {
-		if ctx.Err() != nil {
-			m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
-			return
-		}
-
 		siteName := site.Name()
-		progress := 10 + ((i + 1) * 60 / len(targetSites))
-
 		if !forceRefetch {
 			if cached, ok := rawBySite[siteName]; ok && cached != nil {
-				hitCount++
-				m.recordSiteReferers(site, cached, cfg, urlReferer)
-				m.updateTask(t, StatusRunning, progress, fmt.Sprintf("复用 %s 本地缓存 (%s)", site.DisplayName(), number), "")
+				results[i] = siteResult{site: site, rm: cached, cached: true}
+				progressMu.Lock()
+				completed++
+				progressMu.Unlock()
 				continue
 			}
 		}
 
-		m.updateTask(t, StatusRunning, progress-5, fmt.Sprintf("正在从 %s 刮削 %s...", site.DisplayName(), number), "")
-		opts := scraper.FetchOptions{
-			ProxyURL:       cfg.Network.ProxyURL,
-			TimeoutSeconds: cfg.Network.TimeoutSeconds,
-			BaseURL:        cfg.Scraping.SiteMirrors[siteName],
-			Cookie:         cfg.Scraping.SiteCookies[siteName],
-			APIToken:       cfg.Scraping.SiteTokens[siteName],
-			ContentType:    contentType,
-		}
+		siteWG.Add(1)
+		go func(idx int, st scraper.Site) {
+			defer siteWG.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
 
-		rm, fetchErr := site.Fetch(ctx, client, number, opts)
-		if fetchErr != nil {
-			siteErrors = append(siteErrors, fmt.Sprintf("%s: %v", siteName, fetchErr))
-			applog.Warn("scrape", "[%s] %s 跳过: %v", siteName, number, fetchErr)
+			stName := st.Name()
+			opts := scraper.FetchOptions{
+				ProxyURL:       cfg.Network.ProxyURL,
+				TimeoutSeconds: cfg.Network.TimeoutSeconds,
+				BaseURL:        cfg.Scraping.SiteMirrors[stName],
+				Cookie:         cfg.Scraping.SiteCookies[stName],
+				APIToken:       cfg.Scraping.SiteTokens[stName],
+				ContentType:    contentType,
+			}
+
+			rm, fetchErr := st.Fetch(ctx, client, number, opts)
+			if fetchErr != nil {
+				results[idx] = siteResult{site: st, errText: fmt.Sprintf("%s: %v", stName, fetchErr)}
+				applog.Warn("scrape", "[%s] %s 跳过: %v", stName, number, fetchErr)
+			} else if rm != nil {
+				results[idx] = siteResult{site: st, rm: rm}
+				applog.Info("scrape", "[%s] %s 命中: %s", stName, number, rm.Title)
+			}
+
+			progressMu.Lock()
+			completed++
+			done := completed
+			progressMu.Unlock()
+			progress := 10 + (done * 60 / len(targetSites))
+			m.updateTask(t, StatusRunning, progress, fmt.Sprintf("刮削 %s (%d/%d 个站点完成)...", number, done, len(targetSites)), "")
+		}(i, site)
+	}
+	siteWG.Wait()
+
+	if ctx.Err() != nil {
+		m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
+		return
+	}
+
+	var siteErrors []string
+	hitCount := 0
+	for _, r := range results {
+		if r.site == nil {
 			continue
 		}
-		if rm != nil {
+		if r.errText != "" {
+			siteErrors = append(siteErrors, r.errText)
+			continue
+		}
+		if r.rm != nil {
 			hitCount++
-			rawBySite[siteName] = rm
-			newFetched[siteName] = rm
-			m.recordSiteReferers(site, rm, cfg, urlReferer)
-			applog.Info("scrape", "[%s] %s 命中: %s", siteName, number, rm.Title)
+			rawBySite[r.site.Name()] = r.rm
+			if !r.cached {
+				newFetched[r.site.Name()] = r.rm
+			}
+			m.recordSiteReferers(r.site, r.rm, cfg, urlReferer)
 		}
 	}
 

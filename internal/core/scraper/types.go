@@ -102,6 +102,12 @@ type Site interface {
 	Fetch(ctx context.Context, client HTTPClient, number string, opts FetchOptions) (*RawMetadata, error)
 }
 
+// ProbeableSite is an optional interface implemented by sites whose connectivity probe
+// differs from a plain GET to baseURL + "/".
+type ProbeableSite interface {
+	ProbeSpec(baseURL string, token string) (probeURL string, headers map[string]string, skipReason string)
+}
+
 func RawMetadataToMap(r *RawMetadata) map[string]any {
 	if r == nil {
 		return nil

@@ -72,6 +72,10 @@ func (s *D2PassSite) DisplayName() string     { return s.displayName }
 func (s *D2PassSite) DefaultBaseURL() string  { return s.defaultURL }
 func (s *D2PassSite) SameOriginReferer() bool { return false }
 
+func (s *D2PassSite) ProbeSpec(baseURL string, _ string) (string, map[string]string, string) {
+	return baseURL + "/dyn/phpauto/category.json", nil, ""
+}
+
 func (s *D2PassSite) Fetch(ctx context.Context, client scraper.HTTPClient, number string, opts scraper.FetchOptions) (*scraper.RawMetadata, error) {
 	val := strings.TrimSpace(number)
 	if !s.pattern.MatchString(val) {

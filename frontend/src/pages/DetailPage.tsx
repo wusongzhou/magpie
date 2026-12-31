@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Heart, Lock, Unlock } from "lucide-react";
 import { toast } from "sonner";
+import { CONTENT_TYPES } from "../lib/constants";
 import { cn } from "../lib/utils";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
@@ -866,13 +867,11 @@ export default function DetailPage() {
                 value={variantType}
                 onChange={(e) => setVariantType(e.target.value)}
               >
-                <option value="censored">有码 (censored)</option>
-                <option value="uncensored">无码 (uncensored)</option>
-                <option value="fc2">FC2 (fc2)</option>
-                <option value="amateur">素人 (amateur)</option>
-                <option value="chinese">国产 (chinese)</option>
-                <option value="western">欧美 (western)</option>
-                <option value="hentai">里番 (hentai)</option>
+                {CONTENT_TYPES.map((ct) => (
+                  <option key={ct.key} value={ct.key}>
+                    {ct.label} ({ct.key})
+                  </option>
+                ))}
               </NativeSelect>
             </div>
             <div>

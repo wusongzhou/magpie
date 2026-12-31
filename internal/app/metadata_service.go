@@ -259,6 +259,19 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 		return MetadataListResponse{}, err
 	}
 
+	items, err := s.hydrateMetadataItems(rows)
+	if err != nil {
+		return MetadataListResponse{}, err
+	}
+
+	return MetadataListResponse{
+		Items: items,
+		Total: total,
+		Page:  page,
+	}, nil
+}
+
+func (s *MetadataService) hydrateMetadataItems(rows []model.Metadata) ([]MetadataItem, error) {
 	counts := make(map[uint]int64, len(rows))
 	var allURLs []string
 	ids := make([]uint, 0, len(rows))
@@ -278,7 +291,7 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 			Where("metadata_id IN ?", ids).
 			Group("metadata_id").
 			Scan(&cntRows).Error; err != nil {
-			return MetadataListResponse{}, err
+			return nil, err
 		}
 		for _, cr := range cntRows {
 			counts[cr.MetadataID] = cr.Cnt
@@ -292,12 +305,7 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 	for _, r := range rows {
 		items = append(items, toMetadataItem(r, counts[r.ID], resLookup, userTagsMap[r.ID]))
 	}
-
-	return MetadataListResponse{
-		Items: items,
-		Total: total,
-		Page:  page,
-	}, nil
+	return items, nil
 }
 
 func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
@@ -470,37 +478,7 @@ func (s *MetadataService) ListByNumber(number string) ([]MetadataItem, error) {
 	if err := s.db.Where("number = ? COLLATE NOCASE", trimmed).Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	counts := make(map[uint]int64, len(rows))
-	ids := make([]uint, 0, len(rows))
-	var allURLs []string
-	for _, r := range rows {
-		ids = append(ids, r.ID)
-		allURLs = append(allURLs, r.PosterURLs...)
-		allURLs = append(allURLs, r.ThumbURLs...)
-	}
-	if len(ids) > 0 {
-		type countRow struct {
-			MetadataID uint
-			Cnt        int64
-		}
-		var cntRows []countRow
-		_ = s.db.Model(&model.MediaFile{}).
-			Select("metadata_id, COUNT(*) AS cnt").
-			Where("metadata_id IN ?", ids).
-			Group("metadata_id").
-			Scan(&cntRows).Error
-		for _, cr := range cntRows {
-			counts[cr.MetadataID] = cr.Cnt
-		}
-	}
-	resLookup := s.resStore.LookupLocalURLs(allURLs)
-	userTagsMap := s.loadUserTagsForIDs(ids)
-
-	out := make([]MetadataItem, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toMetadataItem(r, counts[r.ID], resLookup, userTagsMap[r.ID]))
-	}
-	return out, nil
+	return s.hydrateMetadataItems(rows)
 }
 
 func (s *MetadataService) getOrCreateUserTag(tx *gorm.DB, name string) (model.UserTag, error) {
