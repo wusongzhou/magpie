@@ -67,7 +67,6 @@ jobs:
           mkdir -p "$HOME/go/bin"
           GOBIN="$HOME/go/bin" GOMODCACHE=/tmp/wails3-modcache \
             go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
-          rm -rf /tmp/wails3-modcache
 
       - name: Build Frontend
         working-directory: frontend
@@ -246,7 +245,6 @@ jobs:
           mkdir -p "$HOME/go/bin"
           GOBIN="$HOME/go/bin" GOMODCACHE=/tmp/wails3-modcache \
             go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
-          rm -rf /tmp/wails3-modcache
 
       - name: Build Frontend
         working-directory: frontend
