@@ -23,6 +23,7 @@ declare module "@wailsio/runtime" {
             "log:entry": applog$0.Entry;
             "metadata:updated": number;
             "task:updated": app$0.TaskItem;
+            "update:progress": app$0.UpdateProgress;
         }
     }
 }

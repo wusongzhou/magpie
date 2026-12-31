@@ -33,3 +33,8 @@ export const MetadataUpdated = "metadata:updated";
  */
 export const TaskUpdated = "task:updated";
 
+/**
+ * Name of the custom event "update:progress".
+ */
+export const UpdateProgress = "update:progress";
+

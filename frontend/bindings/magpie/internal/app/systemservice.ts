@@ -14,10 +14,21 @@ import * as config$0 from "../core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as resource$0 from "../core/resource/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as updater$0 from "../core/updater/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * CheckForUpdate queries the latest release manifest (or GitHub Releases API fallback)
+ * using the configured network proxy and returns version comparison + platform asset info.
+ */
+export function CheckForUpdate(): $CancellablePromise<updater$0.CheckResult | null> {
+    return $Call.ByID(3164952556);
+}
 
 export function CleanupUnusedResources(): $CancellablePromise<resource$0.CleanupResult> {
     return $Call.ByID(3525583429);
@@ -25,6 +36,14 @@ export function CleanupUnusedResources(): $CancellablePromise<resource$0.Cleanup
 
 export function ClearLogs(): $CancellablePromise<void> {
     return $Call.ByID(3706650732);
+}
+
+/**
+ * DownloadAndInstallUpdate downloads the update package, verifies SHA256,
+ * and launches the platform installer (MSI on Windows, returns APK path on Android).
+ */
+export function DownloadAndInstallUpdate(req: $models.InstallUpdateRequest): $CancellablePromise<string> {
+    return $Call.ByID(876091127, req);
 }
 
 export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
@@ -37,6 +56,13 @@ export function GetDashboardStats(): $CancellablePromise<$models.DashboardStats>
 
 export function ListLogs(level: string, $module: string, keyword: string, limit: number): $CancellablePromise<applog$0.Entry[] | null> {
     return $Call.ByID(2192776945, level, $module, keyword, limit);
+}
+
+/**
+ * OpenExternalURL opens an http(s) URL in the OS default browser.
+ */
+export function OpenExternalURL(rawURL: string): $CancellablePromise<void> {
+    return $Call.ByID(2537361342, rawURL);
 }
 
 export function TestMediaServer(cfg: config$0.MediaServerConfig): $CancellablePromise<string> {

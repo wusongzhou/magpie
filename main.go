@@ -44,11 +44,21 @@ func init() {
 	application.RegisterEvent[string]("library:updated")
 	application.RegisterEvent[acp.Event]("acp:event")
 	application.RegisterEvent[applog.Entry]("log:entry")
+	application.RegisterEvent[app.UpdateProgress]("update:progress")
 }
 
 func resolveDataDir() string {
 	if envDir := os.Getenv("MAGPIE_DATA_DIR"); envDir != "" {
 		return envDir
+	}
+	if runtime.GOOS == "android" {
+		if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+			return filepath.Join(cfgDir, "Magpie", "data")
+		}
+		if home := os.Getenv("HOME"); home != "" {
+			return filepath.Join(home, "Magpie", "data")
+		}
+		return filepath.Join(os.TempDir(), "Magpie", "data")
 	}
 	// Preserve dev workspace ./data if it already exists.
 	if st, err := os.Stat(filepath.Join(".", "data")); err == nil && st.IsDir() {
@@ -317,6 +327,18 @@ func main() {
 
 	var isQuitting atomic.Bool
 
+	app.SetSystemServiceHooks(
+		systemSvc,
+		settingsSvc.GetConfig,
+		func(p app.UpdateProgress) {
+			wailsApp.Event.Emit("update:progress", p)
+		},
+		func() {
+			isQuitting.Store(true)
+			wailsApp.Quit()
+		},
+	)
+
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if !isQuitting.Load() && settingsSvc.GetConfig().App.CloseToTray {
 			mainWindow.Hide()
@@ -324,31 +346,33 @@ func main() {
 		}
 	})
 
-	systemTray := wailsApp.SystemTray.New()
-	systemTray.SetTooltip("Magpie")
-	if runtime.GOOS == "darwin" {
-		systemTray.SetTemplateIcon(icons.SystrayMacTemplate)
-	} else {
-		systemTray.SetIcon(appIcon)
-		systemTray.SetDarkModeIcon(appIcon)
-	}
+	if runtime.GOOS != "android" && runtime.GOOS != "ios" {
+		systemTray := wailsApp.SystemTray.New()
+		systemTray.SetTooltip("Magpie")
+		if runtime.GOOS == "darwin" {
+			systemTray.SetTemplateIcon(icons.SystrayMacTemplate)
+		} else {
+			systemTray.SetIcon(appIcon)
+			systemTray.SetDarkModeIcon(appIcon)
+		}
 
-	showMainWindow := func() {
-		mainWindow.Show()
-		mainWindow.Focus()
-	}
+		showMainWindow := func() {
+			mainWindow.Show()
+			mainWindow.Focus()
+		}
 
-	trayMenu := wailsApp.NewMenu()
-	trayMenu.Add("显示主窗口").OnClick(func(_ *application.Context) {
-		showMainWindow()
-	})
-	trayMenu.AddSeparator()
-	trayMenu.Add("退出 Magpie").OnClick(func(_ *application.Context) {
-		isQuitting.Store(true)
-		wailsApp.Quit()
-	})
-	systemTray.SetMenu(trayMenu)
-	systemTray.OnClick(showMainWindow)
+		trayMenu := wailsApp.NewMenu()
+		trayMenu.Add("显示主窗口").OnClick(func(_ *application.Context) {
+			showMainWindow()
+		})
+		trayMenu.AddSeparator()
+		trayMenu.Add("退出 Magpie").OnClick(func(_ *application.Context) {
+			isQuitting.Store(true)
+			wailsApp.Quit()
+		})
+		systemTray.SetMenu(trayMenu)
+		systemTray.OnClick(showMainWindow)
+	}
 
 	if err := wailsApp.Run(); err != nil {
 		log.Fatal(err)

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { toast } from "sonner";
+import { Events } from "@wailsio/runtime";
+import { UpdateProgress as UpdateProgressEvent } from "../../bindings/events";
 import {
   AcpService,
   ScrapeService,
@@ -11,8 +13,10 @@ import {
   type AppInfo,
   type SiteCheckResult,
   type SiteInfo,
+  type UpdateProgress,
 } from "../../bindings/magpie/internal/app";
 import type { Config } from "../../bindings/magpie/internal/core/config";
+import type { CheckResult } from "../../bindings/magpie/internal/core/updater";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
@@ -101,6 +105,10 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   const [siteCheckResult, setSiteCheckResult] = useState<SiteCheckResult | null>(null);
   const [batchResults, setBatchResults] = useState<SiteCheckResult[]>([]);
   const [cleaning, setCleaning] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<CheckResult | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
   const [sites, setSites] = useState<SiteInfo[]>([]);
   const [acpPresets, setAcpPresets] = useState<ACPPreset[]>([]);
   const [activeRouteType, setActiveRouteType] = useState<string>("censored");
@@ -253,6 +261,55 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
       toast.error(`保存失败: ${String(err)}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    const off = Events.On(UpdateProgressEvent, (ev) => {
+      const payload = ev.data as UpdateProgress | undefined;
+      if (payload) setDownloadProgress(payload);
+    });
+    return () => {
+      off();
+    };
+  }, []);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await SystemService.CheckForUpdate();
+      setUpdateResult(res);
+      if (res?.hasUpdate) {
+        toast.success(`发现新版本 ${res.latestVersion}`);
+      } else {
+        toast.success(`当前已是最新版本 (${res?.currentVersion || appInfo?.version || ""})`);
+      }
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateResult?.downloadUrl) return;
+    setDownloadingUpdate(true);
+    setDownloadProgress({ downloaded: 0, total: updateResult.size || 0, percent: 0 });
+    try {
+      const filePath = await SystemService.DownloadAndInstallUpdate({
+        downloadUrl: updateResult.downloadUrl,
+        assetName: updateResult.assetName,
+        sha256: updateResult.sha256,
+      });
+      if (updateResult.assetName.toLowerCase().endsWith(".msi")) {
+        toast.success("已启动安装向导，应用即将退出以完成升级");
+      } else {
+        toast.success(`更新包已下载：${filePath}`);
+      }
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setDownloadingUpdate(false);
     }
   };
 
@@ -801,8 +858,83 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
             </div>
             <div className="space-y-5 md:col-span-8">
               <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-2.5">
+                  <span className="text-muted-foreground">版本</span>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono text-foreground">
+                      {appInfo.name} {appInfo.version}
+                    </span>
+                    {updateResult && !updateResult.hasUpdate && (
+                      <span className="font-mono text-[11px] text-muted-foreground">已是最新</span>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => void handleCheckUpdate()}
+                      disabled={checkingUpdate || downloadingUpdate}
+                    >
+                      {checkingUpdate ? "检查中..." : "检查更新"}
+                    </Button>
+                  </div>
+                </div>
+
+                {updateResult?.hasUpdate && (
+                  <div className="space-y-3 rounded-md border border-border bg-secondary/45 p-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="flex items-baseline gap-2.5">
+                        <span className="font-mono text-sm font-medium text-accent">
+                          {updateResult.latestVersion}
+                        </span>
+                        {updateResult.size > 0 && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {(updateResult.size / (1024 * 1024)).toFixed(1)} MB
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {updateResult.downloadUrl && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 px-3 text-xs"
+                            onClick={() => void handleInstallUpdate()}
+                            disabled={downloadingUpdate}
+                          >
+                            {downloadingUpdate
+                              ? `下载中 ${downloadProgress?.percent ?? 0}%`
+                              : updateResult.isPortable
+                                ? "下载压缩包"
+                                : "下载并安装"}
+                          </Button>
+                        )}
+                        {updateResult.releaseUrl && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs"
+                            onClick={() =>
+                              void SystemService.OpenExternalURL(updateResult.releaseUrl).catch(
+                                (err) => toast.error(String(err)),
+                              )
+                            }
+                          >
+                            前往 GitHub
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {updateResult.notes && (
+                      <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                        {updateResult.notes}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {[
-                  { label: "版本", value: `${appInfo.name} ${appInfo.version}` },
                   { label: "运行时", value: appInfo.goVersion },
                   { label: "数据目录", value: appInfo.dataDir },
                   { label: "数据库", value: appInfo.dbPath },

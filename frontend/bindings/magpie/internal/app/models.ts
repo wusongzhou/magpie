@@ -105,6 +105,12 @@ export interface FeedItemDTO {
     "createdAt": string;
 }
 
+export interface InstallUpdateRequest {
+    "downloadUrl": string;
+    "assetName": string;
+    "sha256": string;
+}
+
 export interface LibraryItem {
     "id": number;
     "name": string;
@@ -340,6 +346,12 @@ export interface UpdateMetadataRequest {
     "director": string | null;
     "actors": string[] | null;
     "tags": string[] | null;
+}
+
+export interface UpdateProgress {
+    "downloaded": number;
+    "total": number;
+    "percent": number;
 }
 
 export interface UserTagStat {

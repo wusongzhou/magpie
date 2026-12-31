@@ -3,7 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -11,8 +15,21 @@ import (
 	"magpie/internal/core/config"
 	"magpie/internal/core/mediaserver"
 	"magpie/internal/core/resource"
+	"magpie/internal/core/updater"
 	"magpie/internal/model"
 )
+
+type UpdateProgress struct {
+	Downloaded int64 `json:"downloaded"`
+	Total      int64 `json:"total"`
+	Percent    int   `json:"percent"`
+}
+
+type InstallUpdateRequest struct {
+	DownloadURL string `json:"downloadUrl"`
+	AssetName   string `json:"assetName"`
+	SHA256      string `json:"sha256"`
+}
 
 // AppVersion is injected at build time via -ldflags "-X magpie/internal/app.AppVersion=vX.Y.Z".
 var AppVersion = "0.1.0"
@@ -36,10 +53,13 @@ type DashboardStats struct {
 }
 
 type SystemService struct {
-	db       *gorm.DB
-	resStore *resource.Store
-	dataDir  string
-	dbPath   string
+	db           *gorm.DB
+	resStore     *resource.Store
+	dataDir      string
+	dbPath       string
+	getCfg       func() config.Config
+	emitProgress func(UpdateProgress)
+	quit         func()
 }
 
 func NewSystemService(db *gorm.DB, resStore *resource.Store, dataDir string, dbPath string) *SystemService {
@@ -49,6 +69,15 @@ func NewSystemService(db *gorm.DB, resStore *resource.Store, dataDir string, dbP
 		dataDir:  dataDir,
 		dbPath:   dbPath,
 	}
+}
+
+func SetSystemServiceHooks(s *SystemService, getCfg func() config.Config, emitProgress func(UpdateProgress), quit func()) {
+	if s == nil {
+		return
+	}
+	s.getCfg = getCfg
+	s.emitProgress = emitProgress
+	s.quit = quit
 }
 
 func (s *SystemService) GetAppInfo() AppInfo {
@@ -116,4 +145,92 @@ func (s *SystemService) ClearLogs() error {
 	applog.Clear()
 	applog.Info("system", "日志已清空")
 	return nil
+}
+
+// CheckForUpdate queries the latest release manifest (or GitHub Releases API fallback)
+// using the configured network proxy and returns version comparison + platform asset info.
+func (s *SystemService) CheckForUpdate() (*updater.CheckResult, error) {
+	proxyURL := ""
+	if s.getCfg != nil {
+		proxyURL = s.getCfg().Network.ProxyURL
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	res, err := updater.Check(ctx, AppVersion, updater.Options{
+		ProxyURL:   proxyURL,
+		IsPortable: updater.IsPortableInstall(),
+	})
+	if err != nil {
+		applog.Warn("updater", "检查更新失败: %v", err)
+		return nil, err
+	}
+	applog.Info("updater", "检查更新完成：当前 %s，最新 %s，有更新=%v", res.CurrentVersion, res.LatestVersion, res.HasUpdate)
+	return res, nil
+}
+
+// DownloadAndInstallUpdate downloads the update package, verifies SHA256,
+// and launches the platform installer (MSI on Windows, returns APK path on Android).
+func (s *SystemService) DownloadAndInstallUpdate(req InstallUpdateRequest) (string, error) {
+	proxyURL := ""
+	if s.getCfg != nil {
+		proxyURL = s.getCfg().Network.ProxyURL
+	}
+	destDir := filepath.Join(os.TempDir(), "MagpieUpdate")
+	applog.Info("updater", "开始下载更新包: %s", req.AssetName)
+
+	filePath, err := updater.Download(
+		context.Background(),
+		req.DownloadURL,
+		req.SHA256,
+		destDir,
+		req.AssetName,
+		proxyURL,
+		nil,
+		func(downloaded, total int64) {
+			if s.emitProgress == nil {
+				return
+			}
+			pct := 0
+			if total > 0 {
+				pct = int((downloaded * 100) / total)
+				if pct > 100 {
+					pct = 100
+				}
+			}
+			s.emitProgress(UpdateProgress{
+				Downloaded: downloaded,
+				Total:      total,
+				Percent:    pct,
+			})
+		},
+	)
+	if err != nil {
+		applog.Warn("updater", "下载更新失败: %v", err)
+		return "", err
+	}
+	applog.Info("updater", "更新包下载并校验完成: %s", filePath)
+
+	shouldQuit, err := updater.LaunchInstaller(filePath)
+	if err != nil {
+		applog.Warn("updater", "启动安装程序失败: %v", err)
+		return "", err
+	}
+	if shouldQuit && s.quit != nil {
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			s.quit()
+		}()
+	}
+	return filePath, nil
+}
+
+// OpenExternalURL opens an http(s) URL in the OS default browser.
+func (s *SystemService) OpenExternalURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return fmt.Errorf("仅支持打开 http/https 链接")
+	}
+	return updater.OpenURL(trimmed)
 }

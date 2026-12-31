@@ -36,6 +36,7 @@ export type {
     DashboardStats,
     FeedDTO,
     FeedItemDTO,
+    InstallUpdateRequest,
     LibraryItem,
     MediaFileItem,
     MediaFileListRequest,
@@ -56,5 +57,6 @@ export type {
     UpdateActorRequest,
     UpdateLibraryRequest,
     UpdateMetadataRequest,
+    UpdateProgress,
     UserTagStat
 } from "./models.js";
