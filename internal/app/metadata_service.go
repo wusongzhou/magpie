@@ -81,12 +81,23 @@ type RawSourceSnapshot struct {
 	SourceURL     string   `json:"sourceUrl"`
 }
 
+type LinkedMediaFile struct {
+	ID         uint   `json:"id"`
+	LibraryID  uint   `json:"libraryId"`
+	Path       string `json:"path"`
+	FileSize   int64  `json:"fileSize"`
+	Mosaic     string `json:"mosaic"`
+	Definition string `json:"definition"`
+	HasSub     bool   `json:"hasSub"`
+}
+
 type MetadataDetail struct {
 	Item             MetadataItem        `json:"item"`
 	Scores           map[string]float64  `json:"scores"`
 	Extrafanart      map[string][]string `json:"extrafanart"`
 	ExtrafanartLocal map[string][]string `json:"extrafanartLocal"`
 	Sources          []RawSourceSnapshot `json:"sources"`
+	MediaFiles       []LinkedMediaFile   `json:"mediaFiles"`
 }
 
 type UpdateMetadataRequest struct {
@@ -318,9 +329,22 @@ func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
 		}
 		return nil, err
 	}
-	var fileCount int64
-	if err := s.db.Model(&model.MediaFile{}).Where("metadata_id = ?", row.ID).Count(&fileCount).Error; err != nil {
+	var mfRows []model.MediaFile
+	if err := s.db.Where("metadata_id = ?", row.ID).Order("path ASC").Find(&mfRows).Error; err != nil {
 		return nil, err
+	}
+	fileCount := int64(len(mfRows))
+	linkedFiles := make([]LinkedMediaFile, 0, len(mfRows))
+	for _, mf := range mfRows {
+		linkedFiles = append(linkedFiles, LinkedMediaFile{
+			ID:         mf.ID,
+			LibraryID:  mf.LibraryID,
+			Path:       mf.Path,
+			FileSize:   mf.FileSize,
+			Mosaic:     mf.Mosaic,
+			Definition: mf.Definition,
+			HasSub:     mf.HasSubName || mf.HasExtSub,
+		})
 	}
 
 	var urls []string
@@ -410,6 +434,7 @@ func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
 		Extrafanart:      extrafanart,
 		ExtrafanartLocal: extrafanartLocal,
 		Sources:          sources,
+		MediaFiles:       linkedFiles,
 	}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	fhttp "github.com/bogdanfinn/fhttp"
@@ -17,7 +18,17 @@ import (
 	"golang.org/x/text/transform"
 )
 
-const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+
+var reChromeMajor = regexp.MustCompile(`Chrome/(\d+)\.`)
+
+func secChUaForUserAgent(ua string) string {
+	m := reChromeMajor.FindStringSubmatch(ua)
+	if len(m) != 2 {
+		return ""
+	}
+	return fmt.Sprintf(`"Not:A-Brand";v="99", "Google Chrome";v="%s", "Chromium";v="%s"`, m[1], m[1])
+}
 
 type tlsHTTPClient struct {
 	client tls_client.HttpClient
@@ -62,10 +73,37 @@ func (c *tlsHTTPClient) doRequest(
 	for k, v := range defaultHeaders {
 		req.Header.Set(k, v)
 	}
+	hasExplicitSecChUa := false
 	for k, v := range headers {
 		if strings.TrimSpace(v) != "" {
 			req.Header.Set(k, v)
+			if strings.EqualFold(k, "sec-ch-ua") {
+				hasExplicitSecChUa = true
+			}
 		}
+	}
+	if _, isNav := defaultHeaders["Sec-Fetch-Mode"]; isNav && !hasExplicitSecChUa {
+		if ch := secChUaForUserAgent(req.Header.Get("User-Agent")); ch != "" {
+			req.Header.Set("Sec-Ch-Ua", ch)
+		} else {
+			req.Header.Del("Sec-Ch-Ua")
+		}
+	}
+	req.Header[fhttp.HeaderOrderKey] = []string{
+		"sec-ch-ua",
+		"sec-ch-ua-mobile",
+		"sec-ch-ua-platform",
+		"upgrade-insecure-requests",
+		"user-agent",
+		"accept",
+		"sec-fetch-site",
+		"sec-fetch-mode",
+		"sec-fetch-user",
+		"sec-fetch-dest",
+		"referer",
+		"accept-encoding",
+		"accept-language",
+		"cookie",
 	}
 
 	if len(cookies) > 0 {
@@ -114,8 +152,15 @@ func (c *tlsHTTPClient) doRequest(
 
 func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
 	return c.doRequest(ctx, fhttp.MethodGet, rawURL, nil, map[string]string{
-		"Accept":          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-		"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+		"Accept":                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+		"Accept-Language":           "zh-CN,zh;q=0.9,en;q=0.8",
+		"Sec-Ch-Ua-Mobile":          "?0",
+		"Sec-Ch-Ua-Platform":        `"Windows"`,
+		"Sec-Fetch-Dest":            "document",
+		"Sec-Fetch-Mode":            "navigate",
+		"Sec-Fetch-Site":            "none",
+		"Sec-Fetch-User":            "?1",
+		"Upgrade-Insecure-Requests": "1",
 	}, headers, cookies)
 }
 
@@ -203,4 +248,67 @@ func CleanText(s string) string {
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+}
+
+type userAgentClient struct {
+	base      HTTPClient
+	userAgent string
+}
+
+// WrapWithUserAgent returns an HTTPClient that sets a default User-Agent header
+// when the caller has not provided one explicitly.
+func WrapWithUserAgent(base HTTPClient, userAgent string) HTTPClient {
+	ua := strings.TrimSpace(userAgent)
+	if base == nil || ua == "" {
+		return base
+	}
+	return &userAgentClient{base: base, userAgent: ua}
+}
+
+func mergeUserAgent(headers map[string]string, ua string) map[string]string {
+	merged := make(map[string]string, len(headers)+1)
+	hasUA := false
+	for k, v := range headers {
+		merged[k] = v
+		if strings.EqualFold(k, "user-agent") && strings.TrimSpace(v) != "" {
+			hasUA = true
+		}
+	}
+	if !hasUA {
+		merged["User-Agent"] = ua
+	}
+	return merged
+}
+
+func (c *userAgentClient) Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	return c.base.Get(ctx, rawURL, mergeUserAgent(headers, c.userAgent), cookies)
+}
+
+func (c *userAgentClient) PostForm(ctx context.Context, rawURL string, data map[string]string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	return c.base.PostForm(ctx, rawURL, data, mergeUserAgent(headers, c.userAgent), cookies)
+}
+
+func (c *userAgentClient) PostJSON(ctx context.Context, rawURL string, payload any, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	return c.base.PostJSON(ctx, rawURL, payload, mergeUserAgent(headers, c.userAgent), cookies)
+}
+
+// IsCloudflareChallenge reports whether an HTTP response is a Cloudflare JS/managed challenge page.
+func IsCloudflareChallenge(resp *HTTPResponse) bool {
+	if resp == nil || (resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusServiceUnavailable) {
+		return false
+	}
+	if resp.Headers != nil {
+		if strings.EqualFold(strings.TrimSpace(resp.Headers.Get("Cf-Mitigated")), "challenge") {
+			return true
+		}
+		if strings.Contains(strings.ToLower(resp.Headers.Get("Server")), "cloudflare") {
+			bodyLower := strings.ToLower(string(resp.Body))
+			if strings.Contains(bodyLower, "just a moment...") ||
+				strings.Contains(bodyLower, "cdn-cgi/challenge-platform") ||
+				strings.Contains(bodyLower, "cf-browser-verification") {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -217,5 +219,81 @@ func TestServicesEndToEnd(t *testing.T) {
 	sameList, err := metaSvc.ListByNumber("010124_001")
 	if err != nil || len(sameList) != 2 {
 		t.Fatalf("ListByNumber expected 2 variants, got len=%d err=%v", len(sameList), err)
+	}
+}
+
+type mockProbeHTTPClient struct {
+	lastUA string
+	resp   *scraper.HTTPResponse
+}
+
+func (m *mockProbeHTTPClient) Get(_ context.Context, _ string, headers map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	m.lastUA = headers["User-Agent"]
+	return m.resp, nil
+}
+
+func (m *mockProbeHTTPClient) PostForm(_ context.Context, _ string, _ map[string]string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	return m.resp, nil
+}
+
+func (m *mockProbeHTTPClient) PostJSON(_ context.Context, _ string, _ any, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	return m.resp, nil
+}
+
+func TestScrapeServiceUserAgentAndCloudflare(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "magpie.db")
+	gormDB, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("db.Open failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close(gormDB)
+	})
+
+	cfg, cfgPath, err := config.LoadOrCreate(tmpDir)
+	if err != nil {
+		t.Fatalf("config.LoadOrCreate failed: %v", err)
+	}
+	resStore, err := resource.NewStore(tmpDir, gormDB)
+	if err != nil {
+		t.Fatalf("resource.NewStore failed: %v", err)
+	}
+
+	settingsSvc := NewSettingsService(cfg, cfgPath)
+	metaSvc := NewMetadataService(gormDB, resStore)
+	reg := scraper.NewRegistry(sites.All()...)
+	taskMgr := task.NewManager(gormDB, reg, resStore, settingsSvc.GetConfig, nil, nil)
+	scrapeSvc := NewScrapeService(gormDB, reg, taskMgr, metaSvc, settingsSvc.GetConfig)
+
+	mockClient := &mockProbeHTTPClient{
+		resp: &scraper.HTTPResponse{
+			StatusCode: http.StatusForbidden,
+			Headers:    http.Header{"Cf-Mitigated": {"challenge"}, "Server": {"cloudflare"}},
+			Body:       []byte("<html><title>Just a moment...</title></html>"),
+		},
+	}
+	SetScrapeServiceHTTPFactory(scrapeSvc, func(_ string, _ int) (scraper.HTTPClient, error) {
+		return mockClient, nil
+	})
+
+	customUA := "Mozilla/5.0 CustomBrowser/132.0"
+	results, err := scrapeSvc.TestSites(SiteCheckRequest{
+		Sites:        []string{scraper.SiteJavLibrary},
+		UseOverrides: true,
+		UserAgent:    customUA,
+	})
+	if err != nil {
+		t.Fatalf("TestSites failed: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if mockClient.lastUA != customUA {
+		t.Fatalf("expected mock client to receive User-Agent %q, got %q", customUA, mockClient.lastUA)
+	}
+	got := results[0]
+	if got.OK || got.StatusCode != http.StatusForbidden || !strings.Contains(got.Message, "Cloudflare") {
+		t.Fatalf("expected Cloudflare 403 result, got %+v", got)
 	}
 }

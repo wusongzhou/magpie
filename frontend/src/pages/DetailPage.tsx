@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Heart, Lock, Unlock } from "lucide-react";
+import {
+  ArrowLeft,
+  FolderOpen,
+  Heart,
+  Lock,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Unlock,
+} from "lucide-react";
 import { toast } from "sonner";
 import { CONTENT_TYPES } from "../lib/constants";
 import { cn } from "../lib/utils";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
 import {
+  LibraryService,
   MetadataService,
   ScrapeService,
   type MetadataDetail,
@@ -108,6 +118,33 @@ export default function DetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [userTags, setUserTags] = useState<string[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("overview");
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    setEditing(false);
+    setActiveTab("overview");
+  }, [numericId]);
 
   const [form, setForm] = useState<EditFormState>({
     title: "",
@@ -270,6 +307,7 @@ export default function DetailPage() {
       if (updated) {
         setDetail(updated);
         syncForm(updated);
+        setEditing(false);
         toast.success("已保存并锁定变更字段");
       }
     } catch (err) {
@@ -277,6 +315,11 @@ export default function DetailPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCancelEdit = () => {
+    if (detail) syncForm(detail);
+    setEditing(false);
   };
 
   const handleScrape = async (forceRefetch: boolean) => {
@@ -463,7 +506,43 @@ export default function DetailPage() {
   const coverSrc = item.thumbLocalUrl || item.posterLocalUrl;
   const posterSrc = item.posterLocalUrl;
   const sources = detail.sources ?? [];
+  const mediaFiles = detail.mediaFiles ?? [];
   const allLocalStills = Object.values(detail.extrafanartLocal ?? {}).flatMap((v) => v ?? []);
+  const contentTypeLabel =
+    CONTENT_TYPES.find((x) => x.key === item.contentType)?.label ?? item.contentType;
+  const hasAnyMeta = Boolean(
+    item.releaseDate ||
+    item.runtime ||
+    item.studio ||
+    item.publisher ||
+    item.series ||
+    item.director ||
+    (item.actors ?? []).length > 0 ||
+    (item.tags ?? []).length > 0 ||
+    item.plot,
+  );
+
+  const fileBaseName = (p: string) => p.split(/[\\/]/).pop() || p;
+  const formatFileSize = (bytes: number) => {
+    if (!bytes || bytes <= 0) return "";
+    const gb = bytes / (1024 * 1024 * 1024);
+    if (gb >= 1) return `${gb.toFixed(2)} GB`;
+    return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
+  };
+  const handlePlayFile = async (fileId: number) => {
+    try {
+      await LibraryService.OpenMediaFile(fileId);
+    } catch (err) {
+      toast.error(`播放失败: ${String(err)}`);
+    }
+  };
+  const handleOpenFolder = async (fileId: number) => {
+    try {
+      await LibraryService.OpenMediaFolder(fileId);
+    } catch (err) {
+      toast.error(`打开目录失败: ${String(err)}`);
+    }
+  };
 
   const compareFields = [
     { key: "title", label: "标题", current: item.title },
@@ -517,16 +596,31 @@ export default function DetailPage() {
 
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
               <span className="font-medium text-accent">{item.number}</span>
               <span className="text-border-strong">/</span>
-              <span>{item.contentType}</span>
+              <span>{contentTypeLabel}</span>
+              {item.releaseDate && (
+                <>
+                  <span className="text-border-strong">/</span>
+                  <span>{item.releaseDate}</span>
+                </>
+              )}
+              {item.runtime > 0 && (
+                <>
+                  <span className="text-border-strong">/</span>
+                  <span>{item.runtime} min</span>
+                </>
+              )}
               <span className="text-border-strong">/</span>
-              <span>{item.mediaFileCount} 本地</span>
+              <span>{mediaFiles.length} 本地</span>
             </div>
             <h1 className="font-serif text-3xl font-normal tracking-tight text-foreground">
               {item.title || item.number}
             </h1>
+            {!editing && item.originalTitle && item.originalTitle !== item.title && (
+              <p className="text-sm text-muted-foreground">{item.originalTitle}</p>
+            )}
             {siblings.length > 1 && (
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <span className="text-xs text-muted-foreground">同番号版本</span>
@@ -555,52 +649,162 @@ export default function DetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void handleToggleFavorite()}>
-              <Heart className={cn("h-3.5 w-3.5", item.isFavorite && "fill-accent text-accent")} />
-              {item.isFavorite ? "已收藏" : "收藏"}
-            </Button>
-            <Button size="sm" onClick={() => void handleScrape(false)}>
-              刮削
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void handleScrape(true)}>
-              重抓
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleReaggregate()}
-              disabled={sources.length === 0}
-            >
-              重聚合
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setVariantType(item.contentType === "censored" ? "uncensored" : "censored");
-                setVariantStudio("");
-                setVariantOpen(true);
-              }}
-            >
-              新建同号
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => void setAllLocks(true)}>
-              全锁
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => void setAllLocks(false)}>
-              全解
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="hover:text-destructive"
-              onClick={() => setDeleteOpen(true)}
-            >
-              删除
-            </Button>
+            {editing ? (
+              <>
+                <Button variant="outline" size="sm" onClick={handleCancelEdit} disabled={saving}>
+                  取消
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void setAllLocks(true)}>
+                  全锁
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void setAllLocks(false)}>
+                  全解
+                </Button>
+                <Button size="sm" onClick={() => void handleSave()} disabled={saving}>
+                  {saving ? "保存中..." : "保存"}
+                </Button>
+              </>
+            ) : (
+              <>
+                {mediaFiles.length > 0 && (
+                  <Button size="sm" onClick={() => void handlePlayFile(mediaFiles[0].id)}>
+                    <Play className="h-3.5 w-3.5" />
+                    播放
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={() => void handleToggleFavorite()}>
+                  <Heart
+                    className={cn("h-3.5 w-3.5", item.isFavorite && "fill-accent text-accent")}
+                  />
+                  {item.isFavorite ? "已收藏" : "收藏"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    syncForm(detail);
+                    setActiveTab("overview");
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  编辑
+                </Button>
+                <div ref={moreMenuRef} className="relative">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="更多操作"
+                    onClick={() => setMoreMenuOpen((v) => !v)}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                  {moreMenuOpen && (
+                    <div className="absolute right-0 z-30 mt-1.5 w-36 rounded-md border border-border bg-card py-1 shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleScrape(false);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-surface cursor-pointer"
+                      >
+                        刮削
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleScrape(true);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-surface cursor-pointer"
+                      >
+                        重抓
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sources.length === 0}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleReaggregate();
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        重聚合
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setVariantType(
+                            item.contentType === "censored" ? "uncensored" : "censored",
+                          );
+                          setVariantStudio("");
+                          setVariantOpen(true);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-surface cursor-pointer"
+                      >
+                        新建同号
+                      </button>
+                      <div className="my-1 border-t border-border" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setDeleteOpen(true);
+                        }}
+                        className="block w-full px-3 py-1.5 text-left text-xs text-destructive transition-colors hover:bg-surface cursor-pointer"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
+
+      {mediaFiles.length > 0 && (
+        <div className="divide-y divide-border/60 border-b border-border">
+          {mediaFiles.map((mf) => {
+            const tags = [
+              mf.definition,
+              mf.hasSub ? "字幕" : "",
+              mf.mosaic,
+              formatFileSize(mf.fileSize),
+            ].filter(Boolean);
+            return (
+              <div
+                key={mf.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="truncate font-mono text-foreground" title={mf.path}>
+                    {fileBaseName(mf.path)}
+                  </span>
+                  {tags.length > 0 && (
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      {tags.join(" · ")}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button variant="outline" size="sm" onClick={() => void handlePlayFile(mf.id)}>
+                    <Play className="h-3 w-3" />
+                    播放
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => void handleOpenFolder(mf.id)}>
+                    <FolderOpen className="h-3 w-3" />
+                    目录
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Open 12-Column Magazine Layout */}
       <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-12">
@@ -648,109 +852,236 @@ export default function DetailPage() {
         </aside>
 
         <div className="lg:col-span-8">
-          <Tabs defaultValue="edit">
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList>
-              <TabsTrigger value="edit">档案</TabsTrigger>
+              <TabsTrigger value="overview">{editing ? "编辑档案" : "概览"}</TabsTrigger>
               <TabsTrigger value="compare">多源 ({sources.length})</TabsTrigger>
               <TabsTrigger value="stills">剧照 ({allLocalStills.length})</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="edit" className="space-y-5 pt-7">
-              <div>
-                {renderFieldLabel("标题", "title")}
-                <Input
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                />
-              </div>
-              <div>
-                {renderFieldLabel("原标题", "original_title")}
-                <Input
-                  value={form.originalTitle}
-                  onChange={(e) => setForm({ ...form, originalTitle: e.target.value })}
-                />
-              </div>
+            <TabsContent value="overview" className="pt-7">
+              {!editing ? (
+                <div className="space-y-8">
+                  {hasAnyMeta ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-x-8 gap-y-4 border-b border-border pb-6 sm:grid-cols-3">
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">发行日期</div>
+                          <div className="mt-1 font-mono text-sm text-foreground">
+                            {item.releaseDate || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">时长</div>
+                          <div className="mt-1 font-mono text-sm text-foreground">
+                            {item.runtime > 0 ? `${item.runtime} min` : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">制作商</div>
+                          <div className="mt-1 text-sm text-foreground">{item.studio || "—"}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">发行商</div>
+                          <div className="mt-1 text-sm text-foreground">
+                            {item.publisher || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">系列</div>
+                          <div className="mt-1 text-sm text-foreground">{item.series || "—"}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">导演</div>
+                          <div className="mt-1 text-sm text-foreground">{item.director || "—"}</div>
+                        </div>
+                      </div>
 
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                <div>
-                  {renderFieldLabel("发行日期", "release_date")}
-                  <Input
-                    value={form.releaseDate}
-                    onChange={(e) => setForm({ ...form, releaseDate: e.target.value })}
-                    placeholder="YYYY-MM-DD"
-                    className="font-mono"
-                  />
-                </div>
-                <div>
-                  {renderFieldLabel("时长（分钟）", "runtime")}
-                  <Input
-                    type="number"
-                    min={0}
-                    value={form.runtime}
-                    onChange={(e) => setForm({ ...form, runtime: Number(e.target.value) || 0 })}
-                    className="font-mono"
-                  />
-                </div>
-                <div>
-                  {renderFieldLabel("制作商", "studio")}
-                  <Input
-                    value={form.studio}
-                    onChange={(e) => setForm({ ...form, studio: e.target.value })}
-                  />
-                </div>
-                <div>
-                  {renderFieldLabel("发行商", "publisher")}
-                  <Input
-                    value={form.publisher}
-                    onChange={(e) => setForm({ ...form, publisher: e.target.value })}
-                  />
-                </div>
-                <div>
-                  {renderFieldLabel("系列", "series")}
-                  <Input
-                    value={form.series}
-                    onChange={(e) => setForm({ ...form, series: e.target.value })}
-                  />
-                </div>
-                <div>
-                  {renderFieldLabel("导演", "director")}
-                  <Input
-                    value={form.director}
-                    onChange={(e) => setForm({ ...form, director: e.target.value })}
-                  />
-                </div>
-              </div>
+                      {(item.actors ?? []).length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="text-xs text-muted-foreground">演员</div>
+                          <div className="flex flex-wrap gap-2">
+                            {(item.actors ?? []).map((actor) => (
+                              <span
+                                key={actor}
+                                className="rounded-full border border-border bg-surface px-3 py-1 text-xs text-foreground"
+                              >
+                                {actor}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
-              <div>
-                {renderFieldLabel("演员", "actors")}
-                <TagInput value={form.actors} onChange={(actors) => setForm({ ...form, actors })} />
-              </div>
-              <div>
-                {renderFieldLabel("标签", "tags")}
-                <TagInput value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
-              </div>
-              <div>
-                <div className="mb-1.5 text-xs text-muted-foreground">我的标签（与刮削隔离）</div>
-                <TagInput
-                  value={userTags}
-                  onChange={(next) => void handleUserTagsChange(next)}
-                  placeholder="输入自定义标签后回车"
-                />
-              </div>
-              <div>
-                {renderFieldLabel("简介", "plot")}
-                <Textarea
-                  rows={4}
-                  value={form.plot}
-                  onChange={(e) => setForm({ ...form, plot: e.target.value })}
-                />
-              </div>
+                      {(item.tags ?? []).length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="text-xs text-muted-foreground">标签</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(item.tags ?? []).map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
-              <div className="pt-2">
-                <Button onClick={() => void handleSave()} disabled={saving}>
-                  {saving ? "保存中..." : "保存"}
-                </Button>
-              </div>
+                      {userTags.length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="text-xs text-muted-foreground">我的标签</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {userTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-xs text-accent"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {item.plot && (
+                        <div className="space-y-2">
+                          <div className="text-xs text-muted-foreground">简介</div>
+                          <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90">
+                            {item.plot}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="py-12 text-center">
+                      <p className="text-sm text-muted-foreground">尚无详细元数据</p>
+                      <div className="mt-4 flex items-center justify-center gap-2">
+                        <Button size="sm" onClick={() => void handleScrape(false)}>
+                          立即刮削
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            syncForm(detail);
+                            setEditing(true);
+                          }}
+                        >
+                          手动编辑
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  <div>
+                    {renderFieldLabel("标题", "title")}
+                    <Input
+                      value={form.title}
+                      onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    {renderFieldLabel("原标题", "original_title")}
+                    <Input
+                      value={form.originalTitle}
+                      onChange={(e) => setForm({ ...form, originalTitle: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    <div>
+                      {renderFieldLabel("发行日期", "release_date")}
+                      <Input
+                        value={form.releaseDate}
+                        onChange={(e) => setForm({ ...form, releaseDate: e.target.value })}
+                        placeholder="YYYY-MM-DD"
+                        className="font-mono"
+                      />
+                    </div>
+                    <div>
+                      {renderFieldLabel("时长（分钟）", "runtime")}
+                      <Input
+                        type="number"
+                        min={0}
+                        value={form.runtime}
+                        onChange={(e) => setForm({ ...form, runtime: Number(e.target.value) || 0 })}
+                        className="font-mono"
+                      />
+                    </div>
+                    <div>
+                      {renderFieldLabel("制作商", "studio")}
+                      <Input
+                        value={form.studio}
+                        onChange={(e) => setForm({ ...form, studio: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      {renderFieldLabel("发行商", "publisher")}
+                      <Input
+                        value={form.publisher}
+                        onChange={(e) => setForm({ ...form, publisher: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      {renderFieldLabel("系列", "series")}
+                      <Input
+                        value={form.series}
+                        onChange={(e) => setForm({ ...form, series: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      {renderFieldLabel("导演", "director")}
+                      <Input
+                        value={form.director}
+                        onChange={(e) => setForm({ ...form, director: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    {renderFieldLabel("演员", "actors")}
+                    <TagInput
+                      value={form.actors}
+                      onChange={(actors) => setForm({ ...form, actors })}
+                    />
+                  </div>
+                  <div>
+                    {renderFieldLabel("标签", "tags")}
+                    <TagInput value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-xs text-muted-foreground">
+                      我的标签（与刮削隔离）
+                    </div>
+                    <TagInput
+                      value={userTags}
+                      onChange={(next) => void handleUserTagsChange(next)}
+                      placeholder="输入自定义标签后回车"
+                    />
+                  </div>
+                  <div>
+                    {renderFieldLabel("简介", "plot")}
+                    <Textarea
+                      rows={4}
+                      value={form.plot}
+                      onChange={(e) => setForm({ ...form, plot: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2">
+                    <Button onClick={() => void handleSave()} disabled={saving}>
+                      {saving ? "保存中..." : "保存"}
+                    </Button>
+                    <Button variant="outline" onClick={handleCancelEdit} disabled={saving}>
+                      取消
+                    </Button>
+                  </div>
+                </div>
+              )}
             </TabsContent>
 
             <TabsContent value="compare" className="pt-6">

@@ -45,6 +45,7 @@ interface SettingsPageProps {
 interface SettingsState {
   closeToTray: boolean;
   proxyUrl: string;
+  userAgent: string;
   timeoutSeconds: number;
   siteOrder: string[];
   contentRoutes: Record<string, string[]>;
@@ -72,6 +73,7 @@ interface SettingsState {
 const DEFAULT_SETTINGS: SettingsState = {
   closeToTray: true,
   proxyUrl: "",
+  userAgent: "",
   timeoutSeconds: 30,
   siteOrder: ["dmm", "javdb", "javbus", "jav321"],
   contentRoutes: {},
@@ -102,6 +104,9 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   const [testingMS, setTestingMS] = useState(false);
   const [testingSite, setTestingSite] = useState(false);
   const [testingBatch, setTestingBatch] = useState(false);
+  const [browserSyncSite, setBrowserSyncSite] = useState<string | null>(null);
+  const [openingBrowser, setOpeningBrowser] = useState(false);
+  const [syncingBrowser, setSyncingBrowser] = useState(false);
   const [siteCheckResult, setSiteCheckResult] = useState<SiteCheckResult | null>(null);
   const [batchResults, setBatchResults] = useState<SiteCheckResult[]>([]);
   const [cleaning, setCleaning] = useState(false);
@@ -129,6 +134,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         setState({
           closeToTray: cfg.app.closeToTray,
           proxyUrl: cfg.network.proxyUrl,
+          userAgent: cfg.network.userAgent ?? "",
           timeoutSeconds: cfg.network.timeoutSeconds,
           siteOrder: cfg.scraping.siteOrder ?? DEFAULT_SETTINGS.siteOrder,
           contentRoutes: toStringArrayRecord(cfg.scraping.contentRoutes),
@@ -216,6 +222,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         },
         network: {
           proxyUrl: state.proxyUrl.trim(),
+          userAgent: state.userAgent.trim(),
           timeoutSeconds: state.timeoutSeconds || DEFAULT_SETTINGS.timeoutSeconds,
         },
         scraping: {
@@ -334,6 +341,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
     sites: siteList,
     useOverrides: true,
     proxyUrl: state.proxyUrl.trim(),
+    userAgent: state.userAgent.trim(),
     siteMirrors: state.siteMirrors,
     siteCookies: state.siteCookies,
     siteTokens: state.siteTokens,
@@ -382,6 +390,83 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
       toast.error(`测试失败: ${String(err)}`);
     } finally {
       setTestingBatch(false);
+    }
+  };
+
+  const handleOpenSiteBrowser = async () => {
+    setOpeningBrowser(true);
+    try {
+      const info = await ScrapeService.OpenSiteBrowser(
+        credSite,
+        state.proxyUrl.trim(),
+        (state.siteMirrors[credSite] ?? "").trim(),
+      );
+      setBrowserSyncSite(info?.site ?? credSite);
+      toast.success("已打开浏览器窗口，完成访问或验证后点击「同步并关闭」");
+    } catch (err) {
+      toast.error(`打开浏览器失败: ${String(err)}`);
+    } finally {
+      setOpeningBrowser(false);
+    }
+  };
+
+  const handleSyncSiteBrowser = async () => {
+    setSyncingBrowser(true);
+    try {
+      const res = await ScrapeService.SyncSiteBrowser();
+      setBrowserSyncSite(null);
+      if (!res) return;
+      const nextUA = res.userAgent || state.userAgent.trim();
+      const nextCookies = {
+        ...state.siteCookies,
+        [res.site]: res.cookie,
+      };
+      setState((prev) => ({
+        ...prev,
+        userAgent: res.userAgent || prev.userAgent,
+        siteCookies: { ...prev.siteCookies, [res.site]: res.cookie },
+      }));
+      toast.success(`已同步 ${res.cookieCount} 个 Cookie 和 User-Agent（请记得保存设置）`);
+      const list =
+        (await ScrapeService.TestSites({
+          sites: [res.site],
+          useOverrides: true,
+          proxyUrl: state.proxyUrl.trim(),
+          userAgent: nextUA,
+          siteMirrors: state.siteMirrors,
+          siteCookies: nextCookies,
+          siteTokens: state.siteTokens,
+        })) ?? [];
+      const check = list[0];
+      if (check) {
+        if (check.site === credSite) {
+          setSiteCheckResult(check);
+        }
+        setBatchResults((prev) => {
+          const idx = prev.findIndex((x) => x.site === check.site);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = check;
+            return next;
+          }
+          return prev;
+        });
+      }
+    } catch (err) {
+      setBrowserSyncSite(null);
+      toast.error(`同步失败: ${String(err)}`);
+    } finally {
+      setSyncingBrowser(false);
+    }
+  };
+
+  const handleCloseSiteBrowser = async () => {
+    try {
+      await ScrapeService.CloseSiteBrowser();
+    } catch {
+      // ignore close errors
+    } finally {
+      setBrowserSyncSite(null);
     }
   };
 
@@ -492,6 +577,18 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   className="font-mono"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-xs text-muted-foreground">
+                User-Agent（可选，配合站点 Cookie 使用）
+              </label>
+              <Input
+                value={state.userAgent}
+                onChange={(e) => setState({ ...state, userAgent: e.target.value })}
+                placeholder="留空则使用默认 Chrome UA"
+                className="font-mono"
+              />
             </div>
 
             <div className="flex items-center justify-between pt-1">
@@ -818,14 +915,45 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   ? siteCheckResult.message
                   : ""}
               </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleTestSite()}
-                disabled={testingSite}
-              >
-                {testingSite ? "测试中..." : "测试连通性"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {credSite !== "theporndb" &&
+                  (browserSyncSite === null ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleOpenSiteBrowser()}
+                      disabled={openingBrowser}
+                    >
+                      {openingBrowser ? "打开中..." : "打开浏览器同步"}
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => void handleSyncSiteBrowser()}
+                        disabled={syncingBrowser}
+                      >
+                        {syncingBrowser ? "同步中..." : "同步并关闭"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleCloseSiteBrowser()}
+                        disabled={syncingBrowser}
+                      >
+                        取消
+                      </Button>
+                    </>
+                  ))}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleTestSite()}
+                  disabled={testingSite}
+                >
+                  {testingSite ? "测试中..." : "测试连通性"}
+                </Button>
+              </div>
             </div>
           </div>
         </section>

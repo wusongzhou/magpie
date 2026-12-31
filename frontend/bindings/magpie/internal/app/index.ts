@@ -38,6 +38,7 @@ export type {
     FeedItemDTO,
     InstallUpdateRequest,
     LibraryItem,
+    LinkedMediaFile,
     MediaFileItem,
     MediaFileListRequest,
     MediaFileListResponse,

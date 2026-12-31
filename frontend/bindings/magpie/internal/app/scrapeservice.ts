@@ -7,10 +7,28 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as browsersync$0 from "../core/browsersync/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * CloseSiteBrowser cancels and closes any open browser session sync window.
+ */
+export function CloseSiteBrowser(): $CancellablePromise<void> {
+    return $Call.ByID(416065838);
+}
 
 export function ListSites(): $CancellablePromise<$models.SiteInfo[] | null> {
     return $Call.ByID(3449565137);
+}
+
+/**
+ * OpenSiteBrowser opens a visible Chrome/Edge window pointed at the target site so the user can manually complete login or verification.
+ */
+export function OpenSiteBrowser(siteName: string, proxyURL: string, mirrorURL: string): $CancellablePromise<browsersync$0.SessionInfo | null> {
+    return $Call.ByID(237098788, siteName, proxyURL, mirrorURL);
 }
 
 /**
@@ -26,6 +44,13 @@ export function ScrapeBatch(numbers: string[] | null, sites: string[] | null, fo
 
 export function ScrapeNumber(req: $models.ScrapeRequest): $CancellablePromise<$models.TaskItem | null> {
     return $Call.ByID(3917478038, req);
+}
+
+/**
+ * SyncSiteBrowser reads matching cookies (including HttpOnly) and User-Agent from the active browser session and closes it.
+ */
+export function SyncSiteBrowser(): $CancellablePromise<browsersync$0.SessionResult | null> {
+    return $Call.ByID(4199909901);
 }
 
 /**

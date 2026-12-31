@@ -110,6 +110,14 @@ Push-Location frontend; bun run build; Pop-Location
 $env:CGO_ENABLED="0"; go test -count=1 ./...
 ```
 
+### Run & Restart Development Server
+```powershell
+Stop-Process -Name magpie -Force -ErrorAction SilentlyContinue
+$env:CGO_ENABLED="0"
+wails3 dev -config ./build/config.yml -port 9245
+```
+**修改后必须重启开发服务**：完成 Go 或前端代码修改并通过校验后，若当前已有开发服务在运行，先停止旧的 `magpie` 进程 / 取消旧的 `wails3 dev` 任务，再重新启动 `wails3 dev`，确保桌面窗口加载最新代码。
+
 ### Build Production Windows Executable
 ```powershell
 Stop-Process -Name magpie -Force -ErrorAction SilentlyContinue

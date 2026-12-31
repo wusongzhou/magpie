@@ -12,6 +12,7 @@ import (
 
 	"magpie/internal/core/aggregate"
 	"magpie/internal/core/applog"
+	"magpie/internal/core/browsersync"
 	"magpie/internal/core/config"
 	"magpie/internal/core/scraper"
 	"magpie/internal/core/task"
@@ -38,6 +39,7 @@ type SiteCheckRequest struct {
 	Sites        []string          `json:"sites"`
 	UseOverrides bool              `json:"useOverrides"`
 	ProxyURL     string            `json:"proxyUrl"`
+	UserAgent    string            `json:"userAgent"`
 	SiteMirrors  map[string]string `json:"siteMirrors"`
 	SiteCookies  map[string]string `json:"siteCookies"`
 	SiteTokens   map[string]string `json:"siteTokens"`
@@ -57,12 +59,20 @@ type ScrapeService struct {
 	metadataSvc *MetadataService
 	getConfig   func() config.Config
 	httpFactory task.HTTPClientFactory
+	browserSync *browsersync.Manager
 }
 
 // SetScrapeServiceHTTPFactory overrides the HTTP client factory used by ScrapeService (for offline testing).
 func SetScrapeServiceHTTPFactory(s *ScrapeService, fn task.HTTPClientFactory) {
 	if s != nil {
 		s.httpFactory = fn
+	}
+}
+
+// SetScrapeServiceBrowserSync wires the visible browser session sync manager into ScrapeService.
+func SetScrapeServiceBrowserSync(s *ScrapeService, mgr *browsersync.Manager) {
+	if s != nil {
+		s.browserSync = mgr
 	}
 }
 
@@ -137,6 +147,7 @@ func (s *ScrapeService) TestSites(req SiteCheckRequest) ([]SiteCheckResult, erro
 	cfg := s.getConfig()
 	if req.UseOverrides {
 		cfg.Network.ProxyURL = strings.TrimSpace(req.ProxyURL)
+		cfg.Network.UserAgent = strings.TrimSpace(req.UserAgent)
 		if req.SiteMirrors != nil {
 			cfg.Scraping.SiteMirrors = req.SiteMirrors
 		}
@@ -243,6 +254,7 @@ func (s *ScrapeService) testSingleSiteWithClient(
 		}
 		return res
 	}
+	client = scraper.WrapWithUserAgent(client, cfg.Network.UserAgent)
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
 	defer cancel()
@@ -262,12 +274,70 @@ func (s *ScrapeService) testSingleSiteWithClient(
 		res.OK = true
 		res.Message = fmt.Sprintf("HTTP %d · %d ms", resp.StatusCode, res.LatencyMs)
 		applog.Info("site", "[%s] 连通性正常 (%s) -> %s", name, res.URL, res.Message)
+	} else if scraper.IsCloudflareChallenge(resp) {
+		res.OK = false
+		res.Message = fmt.Sprintf("HTTP %d · 需 Cloudflare 验证", resp.StatusCode)
+		applog.Warn("site", "[%s] 连通性被 Cloudflare 验证拦截 (%s) -> HTTP %d (%d ms)", name, res.URL, resp.StatusCode, res.LatencyMs)
 	} else {
 		res.OK = false
 		res.Message = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		applog.Warn("site", "[%s] 连通性异常 (%s) -> HTTP %d (%d ms)", name, res.URL, resp.StatusCode, res.LatencyMs)
 	}
 	return res
+}
+
+// OpenSiteBrowser opens a visible Chrome/Edge window pointed at the target site so the user can manually complete login or verification.
+func (s *ScrapeService) OpenSiteBrowser(siteName string, proxyURL string, mirrorURL string) (*browsersync.SessionInfo, error) {
+	if s.browserSync == nil {
+		return nil, fmt.Errorf("浏览器会话同步未初始化")
+	}
+	site, ok := s.registry.Get(siteName)
+	if !ok {
+		return nil, fmt.Errorf("未知站点: %s", siteName)
+	}
+	cfg := s.getConfig()
+	baseURL := strings.TrimRight(strings.TrimSpace(mirrorURL), "/")
+	if baseURL == "" {
+		baseURL = strings.TrimRight(strings.TrimSpace(cfg.Scraping.SiteMirrors[siteName]), "/")
+	}
+	if baseURL == "" {
+		baseURL = strings.TrimRight(site.DefaultBaseURL(), "/")
+	}
+	effectiveProxy := strings.TrimSpace(proxyURL)
+	if effectiveProxy == "" {
+		effectiveProxy = strings.TrimSpace(cfg.Network.ProxyURL)
+	}
+	info, err := s.browserSync.Start(siteName, baseURL+"/", effectiveProxy)
+	if err != nil {
+		applog.Warn("site", "[%s] 打开会话同步浏览器失败: %v", siteName, err)
+		return nil, err
+	}
+	applog.Info("site", "[%s] 已打开浏览器会话窗口 (%s -> %s)", siteName, info.Browser, info.URL)
+	return info, nil
+}
+
+// SyncSiteBrowser reads matching cookies (including HttpOnly) and User-Agent from the active browser session and closes it.
+func (s *ScrapeService) SyncSiteBrowser() (*browsersync.SessionResult, error) {
+	if s.browserSync == nil {
+		return nil, fmt.Errorf("浏览器会话同步未初始化")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := s.browserSync.SyncAndClose(ctx)
+	if err != nil {
+		applog.Warn("site", "同步浏览器会话失败: %v", err)
+		return nil, err
+	}
+	applog.Info("site", "[%s] 已从浏览器同步 %d 个 Cookie 及 User-Agent", res.Site, res.CookieCount)
+	return res, nil
+}
+
+// CloseSiteBrowser cancels and closes any open browser session sync window.
+func (s *ScrapeService) CloseSiteBrowser() error {
+	if s.browserSync == nil {
+		return nil
+	}
+	return s.browserSync.Cancel()
 }
 
 // Reaggregate rebuilds unlocked fields offline from cached Raw snapshots using current site/field priority.

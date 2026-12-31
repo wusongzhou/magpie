@@ -18,6 +18,7 @@ import (
 	"magpie/internal/app"
 	"magpie/internal/core/acp"
 	"magpie/internal/core/applog"
+	"magpie/internal/core/browsersync"
 	"magpie/internal/core/config"
 	"magpie/internal/core/db"
 	"magpie/internal/core/feed"
@@ -197,6 +198,11 @@ func main() {
 
 	librarySvc := app.NewLibraryService(gormDB, taskMgr, watcher, organizer)
 	scrapeSvc := app.NewScrapeService(gormDB, registry, taskMgr, metadataSvc, settingsSvc.GetConfig)
+	browserSyncMgr := browsersync.NewManager(absDataDir)
+	defer func() {
+		_ = browserSyncMgr.Cancel()
+	}()
+	app.SetScrapeServiceBrowserSync(scrapeSvc, browserSyncMgr)
 
 	var emitFn func(eventName string, payload any)
 	mcpSrv := mcpserver.NewServer(mcpserver.Backend{

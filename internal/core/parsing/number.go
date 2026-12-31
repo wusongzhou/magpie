@@ -8,7 +8,9 @@ import (
 
 var (
 	reLeadingDigits = regexp.MustCompile(`^(\d+)([A-Za-z].*)$`)
+	reMultiHyphen   = regexp.MustCompile(`-{2,}`)
 	reBracketTag    = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|【[^】]*】`)
+	reDomainPrefix  = regexp.MustCompile(`(?i)^[A-Z0-9.-]+\.[A-Z]{2,}@`)
 	reFC2           = regexp.MustCompile(`(?i)\bFC2[-_\s]*(?:PPV[-_\s]*)?(\d{5,8})\b`)
 	reHeyzo         = regexp.MustCompile(`(?i)\bHEYZO[-_\s]*(\d{4})\b`)
 	reKin8          = regexp.MustCompile(`(?i)\bKIN8(?:TENGOKU)?[-_\s]*(\d{1,4})\b`)
@@ -19,14 +21,44 @@ var (
 	reAmateurPrefix = regexp.MustCompile(`(?i)^(SIRO|MIUM|LUXU|GANA|ARA|MAAN|NTK|OREC|OREB|JAC|SCO|HOI|GACHIP|200GANA|259LUXU|300MIUM|300MAAN|300NTK|390JAC)-?\d+`)
 	reChinesePrefix = regexp.MustCompile(`(?i)^(MD|MDX|MKY|MCY|TMW|TM|91CM|91KCM|XK|XKTC|PMC|PM|MSD|MTVQ|JDSY|JD|CUS|RS|RAS|SZL|PH)-\d+`)
 	reHentaiPrefix  = regexp.MustCompile(`(?i)^(GETCHU|DLID)-?\d+`)
-	reStandardCode  = regexp.MustCompile(`(?i)\b(\d{0,3}[A-Z]{2,6})[-_\s]?(\d{3,5})\b`)
+	reStandardCode  = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9])(\d{0,3}[A-Z]{2,6})[-_\s]?(\d{3,5})(?:$|[^0-9])`)
 	reUncensoredKw  = regexp.MustCompile(`(?i)^(HEYZO|CARIB|1PON|1PONDO|PACO|PACOPACOMAMA|TOKYO[-_]?HOT|10MUSUME|MURAMURA|H4610|C0930|H0930|KIN8|KIN8TENGOKU)`)
 )
 
-// FoldNumber normalizes case, hyphens, and spaces for number comparison.
+// normalizeInputChars folds fullwidth ASCII alphanumerics/spaces and Unicode
+// dash variants (—, –, －, −, ―, ‐, ‑, ‒, ﹣, etc.) into standard ASCII characters.
+func normalizeInputChars(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r >= 'Ａ' && r <= 'Ｚ':
+			b.WriteRune(r - 'Ａ' + 'A')
+		case r >= 'ａ' && r <= 'ｚ':
+			b.WriteRune(r - 'ａ' + 'a')
+		case r >= '０' && r <= '９':
+			b.WriteRune(r - '０' + '0')
+		case r == '\u2014' || r == '\u2013' || r == '\u2015' || r == '\u2212' ||
+			r == '\uFF0D' || r == '\u2010' || r == '\u2011' || r == '\u2012' || r == '\uFE63':
+			b.WriteByte('-')
+		case r == '\uFF3F':
+			b.WriteByte('_')
+		case r == '\u3000' || r == '\u00a0':
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return reMultiHyphen.ReplaceAllString(b.String(), "-")
+}
+
+// FoldNumber normalizes case, hyphens, Unicode dashes, and spaces for number comparison.
 // Underscores are intentionally preserved so 010115_001 and 010115-001 stay distinct.
 func FoldNumber(number string) string {
-	s := strings.ToLower(strings.TrimSpace(number))
+	s := strings.ToLower(strings.TrimSpace(normalizeInputChars(number)))
 	s = strings.ReplaceAll(s, "-", "")
 	s = strings.ReplaceAll(s, " ", "")
 	return s
@@ -109,7 +141,7 @@ func GuessContentType(number string) string {
 
 // ExtractNumberFromText extracts a normalized number from user input or a filename.
 func ExtractNumberFromText(input string) string {
-	trimmed := strings.TrimSpace(input)
+	trimmed := strings.TrimSpace(normalizeInputChars(input))
 	if trimmed == "" {
 		return ""
 	}
@@ -124,6 +156,7 @@ func ExtractNumberFromText(input string) string {
 
 	cleaned := reBracketTag.ReplaceAllString(base, " ")
 	cleaned = strings.TrimSpace(cleaned)
+	cleaned = strings.TrimSpace(reDomainPrefix.ReplaceAllString(cleaned, ""))
 
 	if m := reFC2.FindStringSubmatch(cleaned); len(m) == 2 {
 		return "FC2-PPV-" + m[1]
@@ -150,7 +183,11 @@ func ExtractNumberFromText(input string) string {
 		return m[1] + m[2] + m[3]
 	}
 	if m := reStandardCode.FindStringSubmatch(cleaned); len(m) == 3 {
-		return strings.ToUpper(m[1]) + "-" + m[2]
+		digits := m[2]
+		if len(digits) == 5 && strings.HasPrefix(digits, "00") {
+			digits = digits[2:]
+		}
+		return strings.ToUpper(m[1]) + "-" + digits
 	}
 
 	return strings.ToUpper(trimmed)

@@ -47,7 +47,7 @@ export function ConnectivitySection({
               <button
                 key={res.site}
                 type="button"
-                title={`${res.url}（点击重测）`}
+                title={`${res.url} · ${res.message}（点击重测）`}
                 onClick={() => onRetestOne(res.site)}
                 className="flex items-center justify-between gap-3 border-b border-border/50 py-2 text-left transition-colors hover:bg-surface/60 cursor-pointer"
               >
@@ -62,7 +62,7 @@ export function ConnectivitySection({
                 </span>
                 <span
                   className={cn(
-                    "max-w-[170px] truncate font-mono text-[11px]",
+                    "max-w-[220px] truncate font-mono text-[11px]",
                     res.ok ? "text-muted-foreground" : "text-destructive",
                   )}
                 >

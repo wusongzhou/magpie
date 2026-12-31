@@ -536,6 +536,7 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		m.updateTask(t, StatusFailed, 100, "初始化网络客户端失败", err.Error())
 		return
 	}
+	client = scraper.WrapWithUserAgent(client, cfg.Network.UserAgent)
 
 	rawBySite := make(map[string]*scraper.RawMetadata)
 	newFetched := make(map[string]*scraper.RawMetadata)

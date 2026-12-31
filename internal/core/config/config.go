@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -19,6 +20,7 @@ type AppConfig struct {
 
 type NetworkConfig struct {
 	ProxyURL       string `toml:"proxy_url" json:"proxyUrl"`
+	UserAgent      string `toml:"user_agent" json:"userAgent"`
 	TimeoutSeconds int    `toml:"timeout_seconds" json:"timeoutSeconds"`
 }
 
@@ -81,6 +83,7 @@ func DefaultConfig() Config {
 		},
 		Network: NetworkConfig{
 			ProxyURL:       "",
+			UserAgent:      "",
 			TimeoutSeconds: 30,
 		},
 		Scraping: ScrapingConfig{
@@ -116,6 +119,7 @@ func normalize(cfg *Config) {
 	if cfg.App.Theme != "light" && cfg.App.Theme != "dark" && cfg.App.Theme != "system" {
 		cfg.App.Theme = "light"
 	}
+	cfg.Network.UserAgent = strings.TrimSpace(cfg.Network.UserAgent)
 	if cfg.Network.TimeoutSeconds <= 0 {
 		cfg.Network.TimeoutSeconds = 30
 	}

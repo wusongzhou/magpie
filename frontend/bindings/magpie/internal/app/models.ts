@@ -133,6 +133,16 @@ export interface LibraryItem {
     "updatedAt": string;
 }
 
+export interface LinkedMediaFile {
+    "id": number;
+    "libraryId": number;
+    "path": string;
+    "fileSize": number;
+    "mosaic": string;
+    "definition": string;
+    "hasSub": boolean;
+}
+
 export interface MediaFileItem {
     "id": number;
     "libraryId": number;
@@ -170,6 +180,7 @@ export interface MetadataDetail {
     "extrafanart": { [_ in string]?: string[] | null } | null;
     "extrafanartLocal": { [_ in string]?: string[] | null } | null;
     "sources": RawSourceSnapshot[] | null;
+    "mediaFiles": LinkedMediaFile[] | null;
 }
 
 /**
@@ -276,6 +287,7 @@ export interface SiteCheckRequest {
     "sites": string[] | null;
     "useOverrides": boolean;
     "proxyUrl": string;
+    "userAgent": string;
     "siteMirrors": { [_ in string]?: string } | null;
     "siteCookies": { [_ in string]?: string } | null;
     "siteTokens": { [_ in string]?: string } | null;

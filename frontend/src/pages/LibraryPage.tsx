@@ -162,7 +162,7 @@ export default function LibraryPage() {
 
   const handleSubmitNumbers = async () => {
     const lines = numbersInput
-      .split(/\r?\n/)
+      .split(/[\r\n,;，；、]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (lines.length === 0) {
@@ -608,7 +608,13 @@ export default function LibraryPage() {
               rows={4}
               value={numbersInput}
               onChange={(e) => setNumbersInput(e.target.value)}
-              placeholder={"每行一个番号\nSSIS-001\nABP-123"}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !submitting) {
+                  e.preventDefault();
+                  void handleSubmitNumbers();
+                }
+              }}
+              placeholder={"每行一个番号（支持大小写、无横杠或 — 等符号）\nSSIS-001\nabp123"}
               className="font-mono"
               autoFocus
             />

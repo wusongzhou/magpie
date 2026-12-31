@@ -31,6 +31,7 @@ export interface MediaServerConfig {
 
 export interface NetworkConfig {
     "proxyUrl": string;
+    "userAgent": string;
     "timeoutSeconds": number;
 }
 
