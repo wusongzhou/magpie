@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,12 +13,21 @@ import (
 	"magpie/internal/model"
 )
 
-// OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL) with the OS default player.
+// OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL).
+// If ExternalPlayer is configured, it is used for all videos.
+// For WebDAV HTTP(S) URLs, Basic Auth credentials are transiently embedded and
+// common local players (PotPlayer / mpv / VLC) are auto-detected when unconfigured.
 func (s *LibraryService) OpenMediaFile(fileID uint) error {
 	mf, err := s.findMediaFile(fileID)
 	if err != nil {
 		return err
 	}
+
+	var playerPath string
+	if s.getConfig != nil {
+		playerPath = strings.TrimSpace(s.getConfig().App.ExternalPlayer)
+	}
+
 	lower := strings.ToLower(mf.Path)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		target := mf.Path
@@ -27,14 +37,29 @@ func (s *LibraryService) OpenMediaFile(fileID uint) error {
 				target = fsBackend.PlaybackURL(mf.Path)
 				_ = fsBackend.Close()
 			}
+			target = embedBasicAuthURL(target, lib.Username, lib.Password)
+		}
+		if playerPath == "" {
+			playerPath = detectExternalPlayer()
+		}
+		if playerPath != "" {
+			return launchWithPlayer(playerPath, target)
 		}
 		return launchLocalPath(target, false)
 	}
+
 	if strings.HasPrefix(mf.Path, `\\`) {
+		if playerPath != "" {
+			return launchWithPlayer(playerPath, mf.Path)
+		}
 		return launchLocalPath(mf.Path, false)
 	}
+
 	if info, err := os.Stat(mf.Path); err != nil || info.IsDir() {
 		return fmt.Errorf("本地视频文件不存在或已被移动: %s", mf.Path)
+	}
+	if playerPath != "" {
+		return launchWithPlayer(playerPath, mf.Path)
 	}
 	return launchLocalPath(mf.Path, false)
 }
@@ -73,6 +98,70 @@ func (s *LibraryService) findMediaFile(fileID uint) (*model.MediaFile, error) {
 		return nil, fmt.Errorf("文件路径为空")
 	}
 	return &mf, nil
+}
+
+func embedBasicAuthURL(rawURL, username, password string) string {
+	if strings.TrimSpace(username) == "" {
+		return rawURL
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.User != nil {
+		return rawURL
+	}
+	u.User = url.UserPassword(username, password)
+	return u.String()
+}
+
+func detectExternalPlayer() string {
+	if runtime.GOOS != "windows" {
+		for _, bin := range []string{"mpv", "vlc"} {
+			if p, err := exec.LookPath(bin); err == nil && p != "" {
+				return p
+			}
+		}
+		return ""
+	}
+	var candidates []string
+	for _, envName := range []string{"PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"} {
+		root := strings.TrimSpace(os.Getenv(envName))
+		if root == "" {
+			continue
+		}
+		candidates = append(candidates,
+			filepath.Join(root, "DAUM", "PotPlayer", "PotPlayerMini64.exe"),
+			filepath.Join(root, "DAUM", "PotPlayer", "PotPlayerMini.exe"),
+			filepath.Join(root, "Programs", "PotPlayer", "PotPlayerMini64.exe"),
+			filepath.Join(root, "Programs", "PotPlayer", "PotPlayerMini.exe"),
+		)
+	}
+	if p, err := exec.LookPath("mpv"); err == nil && p != "" {
+		candidates = append(candidates, p)
+	}
+	for _, envName := range []string{"PROGRAMFILES", "PROGRAMFILES(X86)"} {
+		root := strings.TrimSpace(os.Getenv(envName))
+		if root == "" {
+			continue
+		}
+		candidates = append(candidates,
+			filepath.Join(root, "mpv", "mpv.exe"),
+			filepath.Join(root, "VideoLAN", "VLC", "vlc.exe"),
+		)
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func launchWithPlayer(playerPath, target string) error {
+	cmd := exec.Command(playerPath, target)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("启动外部播放器失败 (%s): %w", filepath.Base(playerPath), err)
+	}
+	_ = cmd.Process.Release()
+	return nil
 }
 
 // launchLocalPath opens a file or folder via the platform shell without cmd.exe.

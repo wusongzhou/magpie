@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/config"
 	"magpie/internal/core/library"
 	"magpie/internal/core/organize"
 	"magpie/internal/core/parsing"
@@ -110,11 +111,13 @@ type MediaFileListResponse struct {
 }
 
 type LibraryService struct {
-	db        *gorm.DB
-	taskMgr   *task.Manager
-	watcher   *library.Watcher
-	organizer *organize.Organizer
-	pickDir   func() (string, error)
+	db         *gorm.DB
+	taskMgr    *task.Manager
+	watcher    *library.Watcher
+	organizer  *organize.Organizer
+	pickDir    func() (string, error)
+	pickPlayer func() (string, error)
+	getConfig  func() config.Config
 }
 
 func NewLibraryService(db *gorm.DB, taskMgr *task.Manager, watcher *library.Watcher, organizer *organize.Organizer) *LibraryService {
@@ -132,11 +135,30 @@ func SetLibraryDirectoryPicker(s *LibraryService, fn func() (string, error)) {
 	}
 }
 
+func SetLibraryPlayerPicker(s *LibraryService, fn func() (string, error)) {
+	if s != nil {
+		s.pickPlayer = fn
+	}
+}
+
+func SetLibraryConfigGetter(s *LibraryService, fn func() config.Config) {
+	if s != nil {
+		s.getConfig = fn
+	}
+}
+
 func (s *LibraryService) PickDirectory() (string, error) {
 	if s.pickDir == nil {
 		return "", fmt.Errorf("目录选择器未初始化")
 	}
 	return s.pickDir()
+}
+
+func (s *LibraryService) PickExternalPlayer() (string, error) {
+	if s.pickPlayer == nil {
+		return "", fmt.Errorf("播放器选择器未初始化")
+	}
+	return s.pickPlayer()
 }
 
 func toLibraryItem(l model.Library, fileCount int64) LibraryItem {

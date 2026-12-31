@@ -28,9 +28,26 @@ type ACPStatus struct {
 	Busy      bool   `json:"busy"`
 	Preset    string `json:"preset"`
 	Command   string `json:"command"`
+	Model     string `json:"model"`
 	SessionID string `json:"sessionId"`
 	MCPURL    string `json:"mcpUrl"`
 	LastError string `json:"lastError"`
+}
+
+type ACPConfigOptionValue struct {
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type ACPConfigOption struct {
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	Category     string                 `json:"category,omitempty"`
+	Type         string                 `json:"type,omitempty"`
+	CurrentValue string                 `json:"currentValue"`
+	Options      []ACPConfigOptionValue `json:"options"`
 }
 
 type AcpService struct {
@@ -91,11 +108,34 @@ func (s *AcpService) GetStatus() ACPStatus {
 	}
 	if s.client != nil {
 		st.SessionID = s.client.SessionID()
+		st.Model = currentModelLabel(s.client.ConfigOptions())
 	}
 	if s.mcpSrv != nil {
 		st.MCPURL = s.mcpSrv.URL()
 	}
 	return st
+}
+
+// currentModelLabel returns the display value of the session's current model, if exposed.
+func currentModelLabel(opts []acp.ConfigOption) string {
+	for _, o := range opts {
+		if !isModelOption(o) {
+			continue
+		}
+		if v := o.CurrentValueString(); v != "" {
+			for _, val := range o.Options {
+				if val.Value == v {
+					return val.Name
+				}
+			}
+			return v
+		}
+	}
+	return ""
+}
+
+func isModelOption(o acp.ConfigOption) bool {
+	return strings.EqualFold(o.Category, "model") || strings.EqualFold(o.OptionID(), "model")
 }
 
 func (s *AcpService) Connect() (ACPStatus, error) {
@@ -131,7 +171,7 @@ func (s *AcpService) Connect() (ACPStatus, error) {
 		Command:    cmd,
 		Args:       cfg.ACP.Args,
 		Cwd:        s.dataDir,
-		Env:        cfg.ACP.Env,
+		Env:        buildLaunchEnv(cfg),
 		MCPServers: mcpSpecs,
 	}, func(ev acp.Event) {
 		if ev.Kind == "disconnected" {
@@ -158,8 +198,117 @@ func (s *AcpService) Connect() (ACPStatus, error) {
 	s.lastError = ""
 	s.mu.Unlock()
 
+	s.applyDefaultModel(client, cfg)
 	applog.Info("acp", "已连接 %s (session=%s)", cmd, client.SessionID())
 	return s.GetStatus(), nil
+}
+
+// buildLaunchEnv copies configured ACP env vars and inherits Network.ProxyURL
+// as HTTP_PROXY/HTTPS_PROXY when not already explicitly set.
+func buildLaunchEnv(cfg config.Config) map[string]string {
+	env := make(map[string]string, len(cfg.ACP.Env)+2)
+	hasHTTP := false
+	hasHTTPS := false
+	for k, v := range cfg.ACP.Env {
+		env[k] = v
+		if strings.EqualFold(k, "HTTP_PROXY") {
+			hasHTTP = true
+		}
+		if strings.EqualFold(k, "HTTPS_PROXY") {
+			hasHTTPS = true
+		}
+	}
+	if proxy := strings.TrimSpace(cfg.Network.ProxyURL); proxy != "" {
+		if !hasHTTP {
+			env["HTTP_PROXY"] = proxy
+		}
+		if !hasHTTPS {
+			env["HTTPS_PROXY"] = proxy
+		}
+	}
+	return env
+}
+
+// applyDefaultModel selects the configured default model on a fresh ACP session
+// when the agent exposes a model config option (ACP session config options).
+func (s *AcpService) applyDefaultModel(client *acp.Client, cfg config.Config) {
+	model := strings.TrimSpace(cfg.ACP.Model)
+	if model == "" || client == nil {
+		return
+	}
+	optionID := ""
+	for _, o := range client.ConfigOptions() {
+		if isModelOption(o) {
+			optionID = o.OptionID()
+			break
+		}
+	}
+	if optionID == "" {
+		applog.Warn("acp", "代理未提供模型配置项，跳过默认模型 %s", model)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := client.SetConfigOption(ctx, optionID, model); err != nil {
+		applog.Warn("acp", "设置默认模型 %s 失败: %v", model, err)
+		return
+	}
+	applog.Info("acp", "已选择默认模型 %s", model)
+}
+
+// ListConfigOptions returns the ACP session's selectable config options (models, modes, ...).
+func (s *AcpService) ListConfigOptions() ([]ACPConfigOption, error) {
+	s.mu.Lock()
+	c := s.client
+	s.mu.Unlock()
+	if c == nil {
+		return nil, fmt.Errorf("ACP 未连接")
+	}
+	return toACPConfigOptions(c.ConfigOptions()), nil
+}
+
+// SetConfigOption selects a value for an ACP session config option and returns the refreshed state.
+func (s *AcpService) SetConfigOption(configID string, value string) ([]ACPConfigOption, error) {
+	s.mu.Lock()
+	c := s.client
+	s.mu.Unlock()
+	if c == nil {
+		return nil, fmt.Errorf("ACP 未连接")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.SetConfigOption(ctx, strings.TrimSpace(configID), strings.TrimSpace(value)); err != nil {
+		return nil, err
+	}
+	applog.Info("acp", "已切换会话配置 %s = %s", configID, value)
+	return toACPConfigOptions(c.ConfigOptions()), nil
+}
+
+func toACPConfigOptions(opts []acp.ConfigOption) []ACPConfigOption {
+	out := make([]ACPConfigOption, 0, len(opts))
+	for _, o := range opts {
+		if o.Type != "" && o.Type != "select" {
+			continue
+		}
+		item := ACPConfigOption{
+			ID:           o.OptionID(),
+			Name:         o.Name,
+			Description:  o.Description,
+			Category:     o.Category,
+			Type:         o.Type,
+			CurrentValue: o.CurrentValueString(),
+			Options:      make([]ACPConfigOptionValue, 0, len(o.Options)),
+		}
+		for _, v := range o.Options {
+			item.Options = append(item.Options, ACPConfigOptionValue{
+				Value:       v.Value,
+				Name:        v.Name,
+				Description: v.Description,
+			})
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func (s *AcpService) Disconnect() error {

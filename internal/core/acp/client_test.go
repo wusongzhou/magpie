@@ -128,3 +128,83 @@ func TestACPClientHandshakeStreamAndPermission(t *testing.T) {
 		t.Fatalf("missing expected events: chunk=%v perm=%v done=%v (all=%+v)", gotChunk, gotPerm, gotDone, events)
 	}
 }
+
+func TestACPClientConfigOptions(t *testing.T) {
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+
+	client := newClientWithStreams(c2sW, s2cR, nil, nil)
+	t.Cleanup(func() { _ = client.Close() })
+
+	go func() {
+		defer s2cW.Close()
+		sc := bufio.NewScanner(c2sR)
+		write := func(v any) {
+			b, _ := json.Marshal(v)
+			_, _ = s2cW.Write(append(b, '\n'))
+		}
+		modelOpts := func(current string) []map[string]any {
+			return []map[string]any{
+				{
+					"id":           "model",
+					"name":         "Model",
+					"category":     "model",
+					"type":         "select",
+					"currentValue": current,
+					"options": []map[string]any{
+						{"value": "model-1", "name": "Model 1"},
+						{"value": "model-2", "name": "Model 2"},
+					},
+				},
+			}
+		}
+		for sc.Scan() {
+			var req rpcEnvelope
+			if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+				continue
+			}
+			switch req.Method {
+			case "initialize":
+				write(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result":  map[string]any{"protocolVersion": 1},
+				})
+			case "session/new":
+				write(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"sessionId":     "sess-002",
+						"configOptions": modelOpts("model-1"),
+					},
+				})
+			case "session/set_config_option":
+				write(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result":  map[string]any{"configOptions": modelOpts("model-2")},
+				})
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := client.handshake(ctx, ".", nil); err != nil {
+		t.Fatalf("handshake failed: %v", err)
+	}
+	opts := client.ConfigOptions()
+	if len(opts) != 1 || opts[0].OptionID() != "model" || opts[0].CurrentValueString() != "model-1" || len(opts[0].Options) != 2 {
+		t.Fatalf("unexpected config options: %+v", opts)
+	}
+
+	if err := client.SetConfigOption(ctx, "model", "model-2"); err != nil {
+		t.Fatalf("SetConfigOption failed: %v", err)
+	}
+	opts = client.ConfigOptions()
+	if len(opts) != 1 || opts[0].CurrentValueString() != "model-2" {
+		t.Fatalf("unexpected refreshed config options: %+v", opts)
+	}
+}

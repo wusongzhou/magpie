@@ -45,7 +45,10 @@ export function ListMediaFiles(req: $models.MediaFileListRequest): $CancellableP
 }
 
 /**
- * OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL) with the OS default player.
+ * OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL).
+ * If ExternalPlayer is configured, it is used for all videos.
+ * For WebDAV HTTP(S) URLs, Basic Auth credentials are transiently embedded and
+ * common local players (PotPlayer / mpv / VLC) are auto-detected when unconfigured.
  */
 export function OpenMediaFile(fileID: number): $CancellablePromise<void> {
     return $Call.ByID(1010071582, fileID);
@@ -64,6 +67,10 @@ export function OrganizeFiles(fileIDs: number[] | null): $CancellablePromise<$mo
 
 export function PickDirectory(): $CancellablePromise<string> {
     return $Call.ByID(834114432);
+}
+
+export function PickExternalPlayer(): $CancellablePromise<string> {
+    return $Call.ByID(2329699211);
 }
 
 export function PreviewOrganizePath(fileID: number): $CancellablePromise<string> {

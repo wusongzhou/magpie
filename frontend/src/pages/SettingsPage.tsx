@@ -6,6 +6,7 @@ import { Events } from "@wailsio/runtime";
 import { UpdateProgress as UpdateProgressEvent } from "../../bindings/events";
 import {
   AcpService,
+  LibraryService,
   ScrapeService,
   SettingsService,
   SystemService,
@@ -44,6 +45,7 @@ interface SettingsPageProps {
 
 interface SettingsState {
   closeToTray: boolean;
+  externalPlayer: string;
   proxyUrl: string;
   userAgent: string;
   timeoutSeconds: number;
@@ -67,11 +69,13 @@ interface SettingsState {
   acpPreset: string;
   acpCommand: string;
   acpArgs: string;
+  acpModel: string;
   acpEnv: string;
 }
 
 const DEFAULT_SETTINGS: SettingsState = {
   closeToTray: true,
+  externalPlayer: "",
   proxyUrl: "",
   userAgent: "",
   timeoutSeconds: 30,
@@ -95,6 +99,7 @@ const DEFAULT_SETTINGS: SettingsState = {
   acpPreset: "codebuddy",
   acpCommand: "codebuddy",
   acpArgs: "--acp",
+  acpModel: "",
   acpEnv: "",
 };
 
@@ -133,6 +138,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         const fp = cfg.scraping.fieldPriority ?? {};
         setState({
           closeToTray: cfg.app.closeToTray,
+          externalPlayer: cfg.app.externalPlayer ?? "",
           proxyUrl: cfg.network.proxyUrl,
           userAgent: cfg.network.userAgent ?? "",
           timeoutSeconds: cfg.network.timeoutSeconds,
@@ -156,6 +162,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           acpPreset: cfg.acp?.preset ?? DEFAULT_SETTINGS.acpPreset,
           acpCommand: cfg.acp?.command ?? DEFAULT_SETTINGS.acpCommand,
           acpArgs: (cfg.acp?.args ?? []).join(" "),
+          acpModel: cfg.acp?.model ?? DEFAULT_SETTINGS.acpModel,
           acpEnv: Object.entries(toStringRecord(cfg.acp?.env))
             .map(([k, v]) => `${k}=${v}`)
             .join("\n"),
@@ -219,6 +226,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         app: {
           theme: "light",
           closeToTray: state.closeToTray,
+          externalPlayer: state.externalPlayer.trim(),
         },
         network: {
           proxyUrl: state.proxyUrl.trim(),
@@ -249,6 +257,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           preset: state.acpPreset || DEFAULT_SETTINGS.acpPreset,
           command: state.acpCommand.trim(),
           args: state.acpArgs.trim().split(/\s+/).filter(Boolean),
+          model: state.acpModel.trim(),
           env: Object.fromEntries(
             state.acpEnv
               .split("\n")
@@ -589,6 +598,34 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                 placeholder="留空则使用默认 Chrome UA"
                 className="font-mono"
               />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-xs text-muted-foreground">
+                外部播放器（留空时 WebDAV 自动检测 PotPlayer / mpv / VLC）
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={state.externalPlayer}
+                  onChange={(e) => setState({ ...state, externalPlayer: e.target.value })}
+                  placeholder="例如：C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe"
+                  className="flex-1 font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void LibraryService.PickExternalPlayer()
+                      .then((p) => {
+                        if (p) setState((prev) => ({ ...prev, externalPlayer: p }));
+                      })
+                      .catch(() => {})
+                  }
+                >
+                  浏览
+                </Button>
+              </div>
             </div>
 
             <div className="flex items-center justify-between pt-1">
@@ -964,6 +1001,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           preset={state.acpPreset}
           command={state.acpCommand}
           args={state.acpArgs}
+          model={state.acpModel}
           env={state.acpEnv}
           onSelectPreset={(p) =>
             setState((prev) => ({
@@ -975,6 +1013,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           }
           onChangeCommand={(val) => setState({ ...state, acpCommand: val })}
           onChangeArgs={(val) => setState({ ...state, acpArgs: val })}
+          onChangeModel={(val) => setState({ ...state, acpModel: val })}
           onChangeEnv={(val) => setState({ ...state, acpEnv: val })}
         />
 

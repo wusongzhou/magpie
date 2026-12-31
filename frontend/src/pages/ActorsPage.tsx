@@ -14,6 +14,7 @@ import {
 } from "../components/ui/dialog";
 import { Input, Textarea } from "../components/ui/input";
 import { GallerySkeleton, PageLoading } from "../components/ui/loading";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import {
   Select,
   SelectContent,
@@ -36,6 +37,7 @@ export default function ActorsPage() {
 
   const [actors, setActors] = useState<ActorItem[]>([]);
   const [keyword, setKeyword] = useState("");
+  const debouncedKeyword = useDebouncedValue(keyword, 200);
   const [loading, setLoading] = useState(false);
 
   const [detail, setDetail] = useState<ActorDetail | null>(null);
@@ -82,8 +84,8 @@ export default function ActorsPage() {
   }, []);
 
   useEffect(() => {
-    void loadActors("");
-  }, [loadActors]);
+    void loadActors(debouncedKeyword);
+  }, [debouncedKeyword, loadActors]);
 
   useEffect(() => {
     if (actorId > 0) {
@@ -466,7 +468,7 @@ export default function ActorsPage() {
           <GallerySkeleton count={10} />
         ) : actors.length === 0 ? (
           <div className="py-28 text-center font-serif text-xl text-muted-foreground">
-            尚无演员档案
+            {keyword.trim() ? "无匹配演员" : "尚无演员档案"}
           </div>
         ) : (
           <div

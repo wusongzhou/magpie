@@ -7,10 +7,6 @@ export const CONTENT_TYPES: readonly ContentTypeOption[] = [
   { key: "censored", label: "有码" },
   { key: "uncensored", label: "无码" },
   { key: "fc2", label: "FC2" },
-  { key: "amateur", label: "素人" },
-  { key: "chinese", label: "国产" },
-  { key: "western", label: "欧美" },
-  { key: "hentai", label: "里番" },
 ];
 
 export const RESOURCE_OPTIONS = [

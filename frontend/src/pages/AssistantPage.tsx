@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Check,
+  Copy,
   CornerDownLeft,
   Plug,
   PlugZap,
@@ -13,13 +15,26 @@ import {
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { AcpEvent } from "../../bindings/events";
-import { AcpService, type ACPPreset, type ACPStatus } from "../../bindings/magpie/internal/app";
+import {
+  AcpService,
+  type ACPConfigOption,
+  type ACPPreset,
+  type ACPStatus,
+} from "../../bindings/magpie/internal/app";
 import type {
   Event as ACPEventPayload,
   PermissionOption,
 } from "../../bindings/magpie/internal/core/acp";
+import { MarkdownText } from "../components/MarkdownText";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { SUBTLE_FADE } from "../lib/motion";
 import { cn } from "../lib/utils";
 
@@ -47,19 +62,56 @@ interface PendingPermission {
 const STARTER_PROMPTS = [
   "统计当前片库概览",
   "列出最近失败的刮削任务",
-  "帮我按片商统计收录最多的前几家",
+  "按片商统计收录最多的前几家",
+  "列出最近入库的 10 部影片",
 ];
+
+// Keep conversation history alive while navigating between pages in the same session.
+let cachedMessages: ChatMessage[] = [];
+let cachedPermission: PendingPermission | null = null;
+
+function toolStatusDotClass(status: string): string {
+  const s = status.toLowerCase();
+  if (s === "completed" || s === "done" || s === "succeeded") return "bg-emerald-600";
+  if (s === "failed" || s === "error") return "bg-destructive";
+  return "bg-accent animate-pulse";
+}
 
 export default function AssistantPage() {
   const navigate = useNavigate();
   const [status, setStatus] = useState<ACPStatus | null>(null);
   const [presets, setPresets] = useState<ACPPreset[]>([]);
+  const [modelOption, setModelOption] = useState<ACPConfigOption | null>(null);
+  const [switchingModel, setSwitchingModel] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [permission, setPermission] = useState<PendingPermission | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => cachedMessages);
+  const [permission, setPermission] = useState<PendingPermission | null>(() => cachedPermission);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    cachedMessages = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    cachedPermission = permission;
+  }, [permission]);
+
+  const refreshModelOption = async (connected: boolean) => {
+    if (!connected) {
+      setModelOption(null);
+      return;
+    }
+    try {
+      const opts = (await AcpService.ListConfigOptions()) ?? [];
+      setModelOption(opts.find((o) => o.category === "model" || o.id === "model") ?? null);
+    } catch (err) {
+      console.error("load acp config options:", err);
+      setModelOption(null);
+    }
+  };
 
   const refreshStatus = async () => {
     try {
@@ -67,8 +119,35 @@ export default function AssistantPage() {
       setStatus(st);
       setPresets(list ?? []);
       setStreaming(st.busy);
+      await refreshModelOption(st.connected);
     } catch (err) {
       console.error("load acp status:", err);
+    }
+  };
+
+  const handleModelChange = async (value: string) => {
+    if (!modelOption) return;
+    setSwitchingModel(true);
+    try {
+      const opts = (await AcpService.SetConfigOption(modelOption.id, value)) ?? [];
+      const next = opts.find((o) => o.id === modelOption.id) ?? null;
+      setModelOption(next);
+      toast.success(`已切换模型：${next?.options?.find((v) => v.value === value)?.name ?? value}`);
+    } catch (err) {
+      toast.error(`切换模型失败: ${String(err)}`);
+    } finally {
+      setSwitchingModel(false);
+    }
+  };
+
+  const handleCopyMessage = async (msg: ChatMessage) => {
+    if (!msg.text) return;
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      setCopiedId(msg.id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 1500);
+    } catch {
+      toast.error("复制失败");
     }
   };
 
@@ -204,6 +283,8 @@ export default function AssistantPage() {
   };
 
   const handleReset = async () => {
+    cachedMessages = [];
+    cachedPermission = null;
     setMessages([]);
     setPermission(null);
     if (status?.connected) {
@@ -276,12 +357,17 @@ export default function AssistantPage() {
           <button
             type="button"
             onClick={() => navigate("/settings")}
+            title="前往设置调整 ACP 配置"
             className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
           >
             <span
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                status?.connected ? "bg-secondary" : "bg-muted-foreground/40",
+                status?.connected
+                  ? streaming
+                    ? "bg-accent animate-pulse"
+                    : "bg-emerald-600"
+                  : "bg-muted-foreground/40",
               )}
             />
             <span>{activePresetName}</span>
@@ -292,6 +378,24 @@ export default function AssistantPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {modelOption && (modelOption.options?.length ?? 0) > 0 && (
+            <Select
+              value={modelOption.currentValue}
+              onValueChange={(v) => void handleModelChange(v)}
+              disabled={switchingModel || streaming}
+            >
+              <SelectTrigger className="h-8 w-44 rounded-full text-xs" title={modelOption.name}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {modelOption.options?.map((m) => (
+                  <SelectItem key={m.value} value={m.value}>
+                    {m.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -322,12 +426,25 @@ export default function AssistantPage() {
         </div>
       </div>
 
+      {!status?.connected && status?.lastError && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive">
+          <span className="font-mono">{status.lastError}</span>
+          <button
+            type="button"
+            onClick={() => navigate("/settings")}
+            className="shrink-0 underline underline-offset-2 hover:opacity-80 cursor-pointer"
+          >
+            前往设置
+          </button>
+        </div>
+      )}
+
       {/* Conversation Stream */}
       <div className="flex-1 overflow-y-auto py-8">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <p className="font-serif text-2xl font-normal text-foreground">通过 ACP 驱动本地代理</p>
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <div className="mt-6 flex max-w-2xl flex-wrap justify-center gap-2">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
                   key={prompt}
@@ -355,8 +472,29 @@ export default function AssistantPage() {
                     : "border-b border-border/60 pb-7",
                 )}
               >
-                <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  {msg.role === "user" ? "你" : activePresetName}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                    {msg.role === "user" ? "你" : activePresetName}
+                  </span>
+                  {msg.role === "assistant" && msg.text && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyMessage(msg)}
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                    >
+                      {copiedId === msg.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 {msg.thought && (
@@ -375,8 +513,14 @@ export default function AssistantPage() {
                     {msg.tools.map((tool) => (
                       <span
                         key={tool.id}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/70 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground"
                       >
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                            toolStatusDotClass(tool.status),
+                          )}
+                        />
                         <Wrench className="h-3 w-3 text-accent" />
                         <span>{tool.title}</span>
                         <span className="opacity-60">· {tool.status}</span>
@@ -385,14 +529,17 @@ export default function AssistantPage() {
                   </div>
                 )}
 
-                {msg.text && (
-                  <div className="whitespace-pre-wrap text-[14px] leading-7 text-foreground">
-                    {msg.text}
-                  </div>
-                )}
+                {msg.text &&
+                  (msg.role === "assistant" ? (
+                    <MarkdownText content={msg.text} />
+                  ) : (
+                    <div className="whitespace-pre-wrap text-[14px] leading-7 text-foreground">
+                      {msg.text}
+                    </div>
+                  ))}
 
                 {msg.role === "assistant" && !msg.text && !msg.error && streaming && (
-                  <span className="font-mono text-xs text-muted-foreground">...</span>
+                  <span className="font-mono text-xs text-muted-foreground">正在思考...</span>
                 )}
 
                 {msg.error && <p className="font-mono text-xs text-destructive">{msg.error}</p>}
@@ -449,30 +596,42 @@ export default function AssistantPage() {
 
       {/* Prompt Composer */}
       <div className="border-t border-border pt-4">
-        <div className="mx-auto flex max-w-3xl items-end gap-3">
-          <Textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            placeholder="输入指令（Enter 发送，Shift+Enter 换行）..."
-            className="min-h-[52px] resize-none"
-          />
-          {streaming ? (
-            <Button variant="outline" onClick={() => void handleCancel()}>
-              <Square className="h-3.5 w-3.5" />
-              停止
-            </Button>
-          ) : (
-            <Button onClick={() => void handleSend()} disabled={!input.trim()}>
-              <CornerDownLeft className="h-3.5 w-3.5" />
-              发送
-            </Button>
+        <div className="mx-auto max-w-3xl space-y-2">
+          <div className="flex items-end gap-3">
+            <Textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder="输入指令（Enter 发送，Shift+Enter 换行）..."
+              className="min-h-[52px] resize-none"
+            />
+            {streaming ? (
+              <Button variant="outline" onClick={() => void handleCancel()}>
+                <Square className="h-3.5 w-3.5" />
+                停止
+              </Button>
+            ) : (
+              <Button onClick={() => void handleSend()} disabled={!input.trim()}>
+                <CornerDownLeft className="h-3.5 w-3.5" />
+                发送
+              </Button>
+            )}
+          </div>
+          {!status?.connected && (
+            <div className="text-[11px] text-muted-foreground">
+              发送消息时会自动连接 {activePresetName}
+            </div>
           )}
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  ChevronDown,
   CloudDownload,
   Download,
   Heart,
@@ -15,9 +16,11 @@ import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
 import {
+  ActorService,
   MetadataService,
   ScrapeService,
   SystemService,
+  type ActorItem,
   type DashboardStats,
   type MetadataItem,
   type SiteInfo,
@@ -56,6 +59,8 @@ export default function LibraryPage() {
   const pageSize = 30;
   const [keyword, setKeyword] = useState("");
   const [contentType, setContentType] = useState("");
+  const [actorFilter, setActorFilter] = useState("");
+  const [actors, setActors] = useState<ActorItem[]>([]);
   const [sortBy, setSortBy] = useState("created_desc");
   const [activeUserTag, setActiveUserTag] = useState<string>("");
   const [onlyFavorite, setOnlyFavorite] = useState<boolean>(false);
@@ -74,6 +79,27 @@ export default function LibraryPage() {
   const [importConfirmOpen, setImportConfirmOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [actorMenuOpen, setActorMenuOpen] = useState(false);
+  const [actorQuery, setActorQuery] = useState("");
+  const actorMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!actorMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (actorMenuRef.current && !actorMenuRef.current.contains(e.target as Node)) {
+        setActorMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActorMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [actorMenuOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -99,6 +125,7 @@ export default function LibraryPage() {
       favOnly: boolean,
       uTag: string,
       ct: string,
+      actorName: string,
       sort: string,
       pageNum: number,
     ) => {
@@ -109,6 +136,7 @@ export default function LibraryPage() {
           MetadataService.List({
             keyword: searchText,
             contentType: ct,
+            actor: actorName,
             userTag: uTag,
             onlyFavorite: favOnly,
             sortBy: sort,
@@ -131,8 +159,8 @@ export default function LibraryPage() {
   );
 
   useEffect(() => {
-    void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
-  }, [loadData, onlyFavorite, activeUserTag, contentType, sortBy, page]);
+    void loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page);
+  }, [loadData, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page]);
 
   useEffect(() => {
     void (async () => {
@@ -146,13 +174,24 @@ export default function LibraryPage() {
   }, []);
 
   useEffect(() => {
+    void (async () => {
+      try {
+        const list = await ActorService.List("");
+        setActors(list ?? []);
+      } catch (err) {
+        console.error("Failed to list actors:", err);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
     const off = Events.On(MetadataUpdated, () => {
-      void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
+      void loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page);
     });
     return () => {
       off();
     };
-  }, [keyword, onlyFavorite, activeUserTag, contentType, sortBy, page, loadData]);
+  }, [keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page, loadData]);
 
   const toggleSite = (name: string) => {
     setSelectedSites((prev) =>
@@ -184,7 +223,7 @@ export default function LibraryPage() {
       setNumbersInput("");
       setCreateOpen(false);
       setPage(1);
-      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, 1);
     } catch (err) {
       toast.error(`提交失败: ${String(err)}`);
     } finally {
@@ -196,7 +235,7 @@ export default function LibraryPage() {
     try {
       const fav = await MetadataService.ToggleFavorite(item.id);
       toast.success(fav ? `已收藏 ${item.number}` : `已取消收藏 ${item.number}`);
-      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page);
     } catch (err) {
       toast.error(`操作失败: ${String(err)}`);
     }
@@ -208,7 +247,7 @@ export default function LibraryPage() {
       await MetadataService.Delete(deleteTarget.id);
       toast.success(`已删除 ${deleteTarget.number}`);
       setDeleteTarget(null);
-      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, page);
     } catch (err) {
       toast.error(`删除失败: ${String(err)}`);
     }
@@ -241,13 +280,23 @@ export default function LibraryPage() {
       toast.success(`导入完成：新增 ${res.added} 条，更新 ${res.updated} 条${skipped}`);
       setImportConfirmOpen(false);
       setPage(1);
-      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, actorFilter, sortBy, 1);
     } catch (err) {
       toast.error(`导入失败: ${String(err)}`);
     } finally {
       setTransferring(null);
     }
   };
+
+  const filterActors = actors
+    .filter((a) => a.filmCount > 0)
+    .sort((a, b) => b.filmCount - a.filmCount || a.name.localeCompare(b.name));
+  const actorMatches = filterActors.filter((a) => {
+    const q = actorQuery.trim().toLowerCase();
+    if (!q) return true;
+    if (a.name.toLowerCase().includes(q)) return true;
+    return (a.aliases ?? []).some((al) => al.toLowerCase().includes(q));
+  });
 
   return (
     <div>
@@ -273,7 +322,15 @@ export default function LibraryPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   setPage(1);
-                  void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
+                  void loadData(
+                    keyword,
+                    onlyFavorite,
+                    activeUserTag,
+                    contentType,
+                    actorFilter,
+                    sortBy,
+                    1,
+                  );
                 }
               }}
               placeholder="检索番号或片名..."
@@ -398,6 +455,79 @@ export default function LibraryPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <div ref={actorMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setActorMenuOpen((v) => !v)}
+              className={cn(
+                "inline-flex h-8 w-32 items-center justify-between gap-2 rounded-full border px-3 text-xs transition-colors cursor-pointer",
+                actorFilter
+                  ? "border-foreground bg-foreground text-primary-foreground"
+                  : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+              )}
+            >
+              <span className="truncate">{actorFilter || "全部演员"}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            </button>
+            {actorMenuOpen && (
+              <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border-strong bg-card p-1 shadow-xl">
+                <div className="p-1">
+                  <input
+                    value={actorQuery}
+                    onChange={(e) => setActorQuery(e.target.value)}
+                    placeholder="搜索演员..."
+                    autoFocus
+                    className="h-8 w-full rounded-lg border border-border bg-surface/60 px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-foreground"
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPage(1);
+                      setActorFilter("");
+                      setActorMenuOpen(false);
+                      setActorQuery("");
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer hover:bg-surface",
+                      !actorFilter ? "text-foreground font-medium" : "text-muted-foreground",
+                    )}
+                  >
+                    全部演员
+                  </button>
+                  {actorMatches.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setPage(1);
+                        setActorFilter(a.name);
+                        setActorMenuOpen(false);
+                        setActorQuery("");
+                      }}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer hover:bg-surface",
+                        actorFilter === a.name
+                          ? "text-foreground font-medium"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      <span className="truncate">{a.name}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-70">
+                        {a.filmCount}
+                      </span>
+                    </button>
+                  ))}
+                  {actorMatches.length === 0 && (
+                    <div className="px-2.5 py-3 text-center text-xs text-muted-foreground">
+                      无匹配演员
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <Select
             value={contentType}
             onValueChange={(value) => {

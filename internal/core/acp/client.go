@@ -46,6 +46,40 @@ type MCPHeaderSpec struct {
 	Value string `json:"value"`
 }
 
+// ConfigOptionValue is one selectable value of a session config option.
+type ConfigOptionValue struct {
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// ConfigOption mirrors an ACP session config option (model, mode, etc.).
+// Both ACP v1 (`id`) and v2 (`configId`) field spellings are accepted.
+type ConfigOption struct {
+	ID           string              `json:"id"`
+	ConfigID     string              `json:"configId,omitempty"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description,omitempty"`
+	Category     string              `json:"category,omitempty"`
+	Type         string              `json:"type,omitempty"`
+	CurrentValue json.RawMessage     `json:"currentValue,omitempty"`
+	Options      []ConfigOptionValue `json:"options,omitempty"`
+}
+
+// OptionID returns the identifier used with session/set_config_option.
+func (o ConfigOption) OptionID() string {
+	if o.ConfigID != "" {
+		return o.ConfigID
+	}
+	return o.ID
+}
+
+// CurrentValueString renders the current value as a plain string (select options).
+func (o ConfigOption) CurrentValueString() string {
+	s := strings.TrimSpace(string(o.CurrentValue))
+	return strings.Trim(s, `"`)
+}
+
 // LaunchOptions configures how an ACP subprocess is spawned.
 type LaunchOptions struct {
 	Command    string
@@ -89,6 +123,9 @@ type Client struct {
 
 	permMu sync.Mutex
 	perms  map[string]chan permissionReply
+
+	optsMu        sync.Mutex
+	configOptions []ConfigOption
 
 	sessionID string
 	closed    atomic.Bool
@@ -194,12 +231,70 @@ func (c *Client) handshake(ctx context.Context, cwd string, mcpServers []MCPServ
 		return fmt.Errorf("ACP session/new 失败: %w", err)
 	}
 	var parsed struct {
-		SessionID string `json:"sessionId"`
+		SessionID     string          `json:"sessionId"`
+		ConfigOptions json.RawMessage `json:"configOptions"`
 	}
 	if err := json.Unmarshal(sessRes, &parsed); err != nil || strings.TrimSpace(parsed.SessionID) == "" {
 		return fmt.Errorf("ACP session/new 未返回有效 sessionId")
 	}
 	c.sessionID = parsed.SessionID
+	c.storeConfigOptions(parseConfigOptions(parsed.ConfigOptions))
+	return nil
+}
+
+// parseConfigOptions decodes the configOptions payload returned by ACP agents
+// (v1 uses `id`, v2 uses `configId`).
+func parseConfigOptions(raw json.RawMessage) []ConfigOption {
+	if len(raw) == 0 {
+		return nil
+	}
+	var opts []ConfigOption
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return nil
+	}
+	return opts
+}
+
+func (c *Client) storeConfigOptions(opts []ConfigOption) {
+	c.optsMu.Lock()
+	c.configOptions = opts
+	c.optsMu.Unlock()
+}
+
+// ConfigOptions returns the latest known session config options (models, modes, ...).
+func (c *Client) ConfigOptions() []ConfigOption {
+	c.optsMu.Lock()
+	defer c.optsMu.Unlock()
+	out := make([]ConfigOption, len(c.configOptions))
+	copy(out, c.configOptions)
+	return out
+}
+
+// SetConfigOption sets a session config option (e.g. the model) and refreshes
+// the local state from the agent's full configOptions response.
+func (c *Client) SetConfigOption(ctx context.Context, configID string, value any) error {
+	if c.closed.Load() {
+		return errors.New("ACP 会话已断开")
+	}
+	if c.sessionID == "" {
+		return errors.New("ACP 会话未初始化")
+	}
+	res, err := c.call(ctx, "session/set_config_option", map[string]any{
+		"sessionId": c.sessionID,
+		"configId":  configID,
+		"value":     value,
+	})
+	if err != nil {
+		return err
+	}
+	var parsed struct {
+		ConfigOptions json.RawMessage `json:"configOptions"`
+	}
+	if json.Unmarshal(res, &parsed) == nil {
+		if opts := parseConfigOptions(parsed.ConfigOptions); len(opts) > 0 {
+			c.storeConfigOptions(opts)
+		}
+	}
 	return nil
 }
 
@@ -380,9 +475,10 @@ func (c *Client) handleNotification(method string, params json.RawMessage) {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
-			ToolCallID string `json:"toolCallId"`
-			Title      string `json:"title"`
-			Status     string `json:"status"`
+			ToolCallID    string          `json:"toolCallId"`
+			Title         string          `json:"title"`
+			Status        string          `json:"status"`
+			ConfigOptions json.RawMessage `json:"configOptions"`
 		} `json:"update"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -409,6 +505,10 @@ func (c *Client) handleNotification(method string, params json.RawMessage) {
 			ToolTitle:  p.Update.Title,
 			ToolStatus: p.Update.Status,
 		})
+	case "config_option_update":
+		if opts := parseConfigOptions(p.Update.ConfigOptions); len(opts) > 0 {
+			c.storeConfigOptions(opts)
+		}
 	}
 }
 

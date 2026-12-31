@@ -1,5 +1,5 @@
 import type { ACPPreset } from "../../../bindings/magpie/internal/app";
-import { Input } from "../ui/input";
+import { Input, Textarea } from "../ui/input";
 import { cn } from "../../lib/utils";
 
 interface AcpSectionProps {
@@ -7,10 +7,12 @@ interface AcpSectionProps {
   preset: string;
   command: string;
   args: string;
+  model: string;
   env: string;
   onSelectPreset: (preset: ACPPreset) => void;
   onChangeCommand: (val: string) => void;
   onChangeArgs: (val: string) => void;
+  onChangeModel: (val: string) => void;
   onChangeEnv: (val: string) => void;
 }
 
@@ -19,10 +21,12 @@ export function AcpSection({
   preset,
   command,
   args,
+  model,
   env,
   onSelectPreset,
   onChangeCommand,
   onChangeArgs,
+  onChangeModel,
   onChangeEnv,
 }: AcpSectionProps) {
   return (
@@ -38,6 +42,13 @@ export function AcpSection({
               <button
                 key={p.id}
                 type="button"
+                title={
+                  p.id === "custom"
+                    ? "自定义 ACP 启动命令"
+                    : p.installed
+                      ? p.resolvedPath || "已检测到"
+                      : "未在 PATH 中检测到"
+                }
                 onClick={() => onSelectPreset(p)}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
@@ -82,14 +93,25 @@ export function AcpSection({
         </div>
 
         <div>
+          <label className="mb-2 block text-xs text-muted-foreground">默认模型</label>
+          <Input
+            value={model}
+            onChange={(e) => onChangeModel(e.target.value)}
+            placeholder="留空使用代理默认模型"
+            className="font-mono text-xs"
+          />
+        </div>
+
+        <div>
           <label className="mb-2 block text-xs text-muted-foreground">
             附加环境变量（每行 KEY=VALUE）
           </label>
-          <Input
+          <Textarea
+            rows={2}
             value={env}
             onChange={(e) => onChangeEnv(e.target.value)}
-            placeholder="可选"
-            className="font-mono text-xs"
+            placeholder="可选，例如：&#10;OPENAI_API_KEY=..."
+            className="min-h-[60px] font-mono text-xs"
           />
         </div>
       </div>

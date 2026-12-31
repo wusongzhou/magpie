@@ -25,6 +25,13 @@ export function GetStatus(): $CancellablePromise<$models.ACPStatus> {
     return $Call.ByID(3330107623);
 }
 
+/**
+ * ListConfigOptions returns the ACP session's selectable config options (models, modes, ...).
+ */
+export function ListConfigOptions(): $CancellablePromise<$models.ACPConfigOption[] | null> {
+    return $Call.ByID(3816719409);
+}
+
 export function ListPresets(): $CancellablePromise<$models.ACPPreset[] | null> {
     return $Call.ByID(3520438845);
 }
@@ -35,6 +42,13 @@ export function RespondPermission(requestID: string, optionID: string, cancelled
 
 export function SendPrompt(text: string): $CancellablePromise<void> {
     return $Call.ByID(3488734971, text);
+}
+
+/**
+ * SetConfigOption selects a value for an ACP session config option and returns the refreshed state.
+ */
+export function SetConfigOption(configID: string, value: string): $CancellablePromise<$models.ACPConfigOption[] | null> {
+    return $Call.ByID(1850538414, configID, value);
 }
 
 export function Shutdown(): $CancellablePromise<void> {

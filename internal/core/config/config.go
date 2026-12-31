@@ -14,8 +14,9 @@ import (
 const DefaultConfigFileName = "config.toml"
 
 type AppConfig struct {
-	Theme       string `toml:"theme" json:"theme"`
-	CloseToTray bool   `toml:"close_to_tray" json:"closeToTray"`
+	Theme          string `toml:"theme" json:"theme"`
+	CloseToTray    bool   `toml:"close_to_tray" json:"closeToTray"`
+	ExternalPlayer string `toml:"external_player" json:"externalPlayer"`
 }
 
 type NetworkConfig struct {
@@ -51,6 +52,7 @@ type ACPConfig struct {
 	Preset  string            `toml:"preset" json:"preset"`
 	Command string            `toml:"command" json:"command"`
 	Args    []string          `toml:"args" json:"args"`
+	Model   string            `toml:"model" json:"model"`
 	Env     map[string]string `toml:"env" json:"env"`
 }
 
@@ -110,6 +112,7 @@ func DefaultConfig() Config {
 			Preset:  "codebuddy",
 			Command: "codebuddy",
 			Args:    []string{"--acp"},
+			Model:   "",
 			Env:     map[string]string{},
 		},
 	}
@@ -119,6 +122,7 @@ func normalize(cfg *Config) {
 	if cfg.App.Theme != "light" && cfg.App.Theme != "dark" && cfg.App.Theme != "system" {
 		cfg.App.Theme = "light"
 	}
+	cfg.App.ExternalPlayer = strings.TrimSpace(cfg.App.ExternalPlayer)
 	cfg.Network.UserAgent = strings.TrimSpace(cfg.Network.UserAgent)
 	if cfg.Network.TimeoutSeconds <= 0 {
 		cfg.Network.TimeoutSeconds = 30
@@ -161,6 +165,7 @@ func normalize(cfg *Config) {
 	if cfg.ACP.Preset == "" {
 		cfg.ACP.Preset = "codebuddy"
 	}
+	cfg.ACP.Model = strings.TrimSpace(cfg.ACP.Model)
 	if cfg.ACP.Command == "" {
 		switch cfg.ACP.Preset {
 		case "codex":

@@ -5,12 +5,14 @@ export interface ACPConfig {
     "preset": string;
     "command": string;
     "args": string[] | null;
+    "model": string;
     "env": { [_ in string]?: string } | null;
 }
 
 export interface AppConfig {
     "theme": string;
     "closeToTray": boolean;
+    "externalPlayer": string;
 }
 
 export interface Config {

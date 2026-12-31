@@ -101,6 +101,16 @@ func TestServicesEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 auto-locked fields, got %+v", updatedDetail.Item.LockedFields)
 	}
 
+	// Actor filter matches exact actor names stored in the JSON column.
+	byActor, err := metaSvc.List(MetadataListRequest{Actor: "Alice"})
+	if err != nil || byActor.Total != 1 || len(byActor.Items) != 1 {
+		t.Fatalf("expected 1 metadata for actor Alice, got total=%d items=%d err=%v", byActor.Total, len(byActor.Items), err)
+	}
+	partialActor, err := metaSvc.List(MetadataListRequest{Actor: "Ali"})
+	if err != nil || partialActor.Total != 0 {
+		t.Fatalf("expected partial actor name not to match, got total=%d err=%v", partialActor.Total, err)
+	}
+
 	// Favorite & UserTags round-trip.
 	fav, err := metaSvc.ToggleFavorite(created.ID)
 	if err != nil || !fav {

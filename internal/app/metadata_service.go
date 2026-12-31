@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -22,6 +23,7 @@ const FavoriteTagName = "收藏"
 type MetadataListRequest struct {
 	Keyword      string `json:"keyword"`
 	ContentType  string `json:"contentType"`
+	Actor        string `json:"actor"`
 	UserTag      string `json:"userTag"`
 	OnlyFavorite bool   `json:"onlyFavorite"`
 	SortBy       string `json:"sortBy"`
@@ -238,6 +240,12 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 	}
 	if ct := strings.TrimSpace(req.ContentType); ct != "" {
 		q = q.Where("content_type = ?", ct)
+	}
+	if actor := strings.TrimSpace(req.Actor); actor != "" {
+		if quoted, err := json.Marshal(actor); err == nil {
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(string(quoted))
+			q = q.Where(`actors LIKE ? ESCAPE '\'`, "%"+escaped+"%")
+		}
 	}
 
 	filterTag := strings.TrimSpace(req.UserTag)

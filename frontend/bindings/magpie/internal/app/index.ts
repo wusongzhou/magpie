@@ -25,6 +25,8 @@ export {
 };
 
 export type {
+    ACPConfigOption,
+    ACPConfigOptionValue,
     ACPPreset,
     ACPStatus,
     ActorDetail,

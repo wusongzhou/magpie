@@ -112,11 +112,33 @@ $env:CGO_ENABLED="0"; go test -count=1 ./...
 
 ### Run & Restart Development Server
 ```powershell
+# 1. Stop stale magpie.exe (avoids file-lock on rebuild) and free Vite port 9245 if orphaned
 Stop-Process -Name magpie -Force -ErrorAction SilentlyContinue
-$env:CGO_ENABLED="0"
+Get-NetTCPConnection -LocalPort 9245 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+
+# 2. Ensure Go / Bun / Node binaries are on PATH in non-login PowerShell sessions
+$env:PATH = "$env:USERPROFILE\go\bin;$env:USERPROFILE\.bun\bin;$env:LOCALAPPDATA\nodejs;$env:PATH"
+
+# 3. Inherit Windows system proxy (e.g. 127.0.0.1:7897) so go mod tidy / bun install don't time out
+if (-not $env:HTTPS_PROXY) {
+  $ie = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+  if ($ie.ProxyEnable -eq 1 -and $ie.ProxyServer) {
+    $env:HTTP_PROXY = "http://$($ie.ProxyServer)"
+    $env:HTTPS_PROXY = "http://$($ie.ProxyServer)"
+  }
+}
+
+# 4. Launch Wails v3 dev mode (zero CGO; run as a background daemon in agent tools)
+$env:CGO_ENABLED = "0"
 wails3 dev -config ./build/config.yml -port 9245
 ```
-**修改后必须重启开发服务**：完成 Go 或前端代码修改并通过校验后，若当前已有开发服务在运行，先停止旧的 `magpie` 进程 / 取消旧的 `wails3 dev` 任务，再重新启动 `wails3 dev`，确保桌面窗口加载最新代码。
+**注意事项与排查**：
+- **修改后必须重启开发服务**：完成 Go 或前端代码修改并通过校验后，若当前已有开发服务在运行，先停止旧的 `magpie` 进程 / 取消旧的 `wails3 dev` 任务，再按上述完整命令重新启动，确保桌面窗口加载最新代码。
+- **跨会话/新环境常见启动失败原因**：
+  1. `wails3` / `bun` 不在 `PATH`（必须显式前置 `%USERPROFILE%\go\bin` 和 `%USERPROFILE%\.bun\bin`）。
+  2. `go mod tidy` / `bun install` 未继承 Windows 系统代理导致超时（需自动读取并设置 `HTTP_PROXY` / `HTTPS_PROXY`）。
+  3. 旧 `magpie.exe` 未退出导致覆盖编译失败，或旧 `vite`/`bun` 进程占用了 `9245` 端口。
+  4. 终端日志里出现的 `"uname": executable file not found` / `"tail": executable file not found` 是 Wails Taskfile 在 Windows 下的无害提示，不影响启动；看到 `Connected to frontend dev server!` 与 `[WebView2] Environment created successfully` 即表示启动成功。
 
 ### Build Production Windows Executable
 ```powershell

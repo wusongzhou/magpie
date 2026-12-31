@@ -308,6 +308,16 @@ func main() {
 			SetTitle("选择媒体库目录").
 			PromptForSingleSelection()
 	})
+	app.SetLibraryConfigGetter(librarySvc, settingsSvc.GetConfig)
+	app.SetLibraryPlayerPicker(librarySvc, func() (string, error) {
+		return wailsApp.Dialog.OpenFile().
+			AttachToWindow(mainWindow).
+			CanChooseDirectories(false).
+			CanChooseFiles(true).
+			SetTitle("选择外部播放器").
+			AddFilter("可执行程序 (*.exe)", "*.exe").
+			PromptForSingleSelection()
+	})
 
 	app.SetMetadataTransferDialogs(metadataSvc,
 		func() (string, error) {
