@@ -1,0 +1,617 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+
+	"gorm.io/gorm"
+
+	"magpie/internal/core/aggregate"
+	"magpie/internal/core/config"
+	"magpie/internal/core/library"
+	"magpie/internal/core/organize"
+	"magpie/internal/core/parsing"
+	"magpie/internal/core/resource"
+	"magpie/internal/core/scraper"
+	"magpie/internal/model"
+)
+
+const (
+	KindScrape   = "scrape"
+	KindScan     = "scan"
+	KindOrganize = "organize"
+
+	StatusPending   = "pending"
+	StatusRunning   = "running"
+	StatusSucceeded = "succeeded"
+	StatusFailed    = "failed"
+	StatusCancelled = "cancelled"
+)
+
+type EventEmitter func(eventName string, payload any)
+type HTTPClientFactory func(proxyURL string, timeoutSeconds int) (scraper.HTTPClient, error)
+
+type Manager struct {
+	db            *gorm.DB
+	registry      *scraper.Registry
+	resStore      *resource.Store
+	scanner       *library.Scanner
+	organizer     *organize.Organizer
+	getConfig     func() config.Config
+	newHTTPClient HTTPClientFactory
+	emit          EventEmitter
+
+	queue chan uint
+	wg    sync.WaitGroup
+}
+
+func NewManager(
+	db *gorm.DB,
+	registry *scraper.Registry,
+	resStore *resource.Store,
+	getConfig func() config.Config,
+	newHTTPClient HTTPClientFactory,
+	emit EventEmitter,
+) *Manager {
+	if newHTTPClient == nil {
+		newHTTPClient = scraper.NewTLSClient
+	}
+	return &Manager{
+		db:            db,
+		registry:      registry,
+		resStore:      resStore,
+		getConfig:     getConfig,
+		newHTTPClient: newHTTPClient,
+		emit:          emit,
+		queue:         make(chan uint, 256),
+	}
+}
+
+func (m *Manager) SetEmitter(emit EventEmitter) {
+	m.emit = emit
+}
+
+func (m *Manager) SetScanner(scanner *library.Scanner) {
+	m.scanner = scanner
+}
+
+func (m *Manager) SetOrganizer(organizer *organize.Organizer) {
+	m.organizer = organizer
+}
+
+func (m *Manager) emitEvent(name string, payload any) {
+	if m.emit != nil {
+		m.emit(name, payload)
+	}
+}
+
+// Start recovers interrupted tasks, launches background workers, and resumes pending tasks.
+func (m *Manager) Start(ctx context.Context) {
+	_ = m.db.Model(&model.Task{}).
+		Where("status = ?", StatusRunning).
+		Updates(map[string]any{
+			"status": StatusFailed,
+			"error":  "应用重启中断",
+		}).Error
+
+	const workerCount = 2
+	for i := 0; i < workerCount; i++ {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.workerLoop(ctx)
+		}()
+	}
+
+	var pending []model.Task
+	if err := m.db.Where("status = ?", StatusPending).Order("id ASC").Find(&pending).Error; err == nil {
+		for _, t := range pending {
+			m.push(t.ID)
+		}
+	}
+}
+
+func (m *Manager) Wait() {
+	m.wg.Wait()
+}
+
+func (m *Manager) push(taskID uint) {
+	select {
+	case m.queue <- taskID:
+	default:
+		go func() {
+			m.queue <- taskID
+		}()
+	}
+}
+
+func (m *Manager) EnqueueScrape(number string, sites []string, forceRefetch bool) (*model.Task, error) {
+	normalized := parsing.ExtractNumberFromText(number)
+	if normalized == "" {
+		return nil, fmt.Errorf("番号不能为空")
+	}
+
+	payload := map[string]any{
+		"number":       normalized,
+		"sites":        sites,
+		"forceRefetch": forceRefetch,
+	}
+	t := model.Task{
+		Kind:     KindScrape,
+		Status:   StatusPending,
+		Payload:  payload,
+		Progress: 0,
+		Message:  fmt.Sprintf("等待刮削 %s", normalized),
+	}
+	if err := m.db.Create(&t).Error; err != nil {
+		return nil, fmt.Errorf("create scrape task: %w", err)
+	}
+
+	m.emitEvent("task:updated", t)
+	m.push(t.ID)
+	return &t, nil
+}
+
+func (m *Manager) EnqueueScan(libraryID uint) (*model.Task, error) {
+	var lib model.Library
+	if err := m.db.First(&lib, libraryID).Error; err != nil {
+		return nil, fmt.Errorf("未找到 ID=%d 的媒体库", libraryID)
+	}
+	t := model.Task{
+		Kind:   KindScan,
+		Status: StatusPending,
+		Payload: map[string]any{
+			"libraryId": libraryID,
+		},
+		Progress: 0,
+		Message:  fmt.Sprintf("等待扫描媒体库「%s」", lib.Name),
+	}
+	if err := m.db.Create(&t).Error; err != nil {
+		return nil, fmt.Errorf("create scan task: %w", err)
+	}
+	m.emitEvent("task:updated", t)
+	m.push(t.ID)
+	return &t, nil
+}
+
+func (m *Manager) EnqueueOrganize(fileIDs []uint) (*model.Task, error) {
+	if len(fileIDs) == 0 {
+		return nil, fmt.Errorf("请选择至少一个待整理的本地文件")
+	}
+	t := model.Task{
+		Kind:   KindOrganize,
+		Status: StatusPending,
+		Payload: map[string]any{
+			"fileIds": fileIDs,
+		},
+		Progress: 0,
+		Message:  fmt.Sprintf("等待整理 %d 个本地文件", len(fileIDs)),
+	}
+	if err := m.db.Create(&t).Error; err != nil {
+		return nil, fmt.Errorf("create organize task: %w", err)
+	}
+	m.emitEvent("task:updated", t)
+	m.push(t.ID)
+	return &t, nil
+}
+
+func (m *Manager) workerLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case taskID := <-m.queue:
+			m.executeTask(ctx, taskID)
+		}
+	}
+}
+
+func (m *Manager) updateTask(t *model.Task, status string, progress int, msg string, errMsg string) {
+	t.Status = status
+	t.Progress = progress
+	t.Message = msg
+	t.Error = errMsg
+	_ = m.db.Model(&model.Task{}).Where("id = ?", t.ID).Updates(map[string]any{
+		"status":   status,
+		"progress": progress,
+		"message":  msg,
+		"error":    errMsg,
+	}).Error
+	m.emitEvent("task:updated", *t)
+}
+
+func (m *Manager) executeTask(ctx context.Context, taskID uint) {
+	var t model.Task
+	if err := m.db.First(&t, taskID).Error; err != nil {
+		return
+	}
+	if t.Status != StatusPending {
+		return
+	}
+
+	switch t.Kind {
+	case KindScrape:
+		m.runScrape(ctx, &t)
+	case KindScan:
+		m.runScan(ctx, &t)
+	case KindOrganize:
+		m.runOrganize(ctx, &t)
+	default:
+		m.updateTask(&t, StatusFailed, 100, "未知任务类型", fmt.Sprintf("unsupported task kind: %s", t.Kind))
+	}
+}
+
+func payloadStringSlice(payload map[string]any, key string) []string {
+	raw, ok := payload[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func payloadUint(payload map[string]any, key string) uint {
+	raw, ok := payload[key]
+	if !ok || raw == nil {
+		return 0
+	}
+	switch v := raw.(type) {
+	case uint:
+		return v
+	case int:
+		if v > 0 {
+			return uint(v)
+		}
+	case float64:
+		if v > 0 {
+			return uint(v)
+		}
+	}
+	return 0
+}
+
+func payloadUintSlice(payload map[string]any, key string) []uint {
+	raw, ok := payload[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []uint:
+		return v
+	case []any:
+		out := make([]uint, 0, len(v))
+		for _, item := range v {
+			switch n := item.(type) {
+			case float64:
+				if n > 0 {
+					out = append(out, uint(n))
+				}
+			case int:
+				if n > 0 {
+					out = append(out, uint(n))
+				}
+			case uint:
+				if n > 0 {
+					out = append(out, n)
+				}
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func (m *Manager) runScan(ctx context.Context, t *model.Task) {
+	if m.scanner == nil {
+		m.updateTask(t, StatusFailed, 100, "扫描器未初始化", "scanner is nil")
+		return
+	}
+	libID := payloadUint(t.Payload, "libraryId")
+	var lib model.Library
+	if err := m.db.First(&lib, libID).Error; err != nil {
+		m.updateTask(t, StatusFailed, 100, "媒体库不存在", err.Error())
+		return
+	}
+
+	m.updateTask(t, StatusRunning, 10, fmt.Sprintf("正在扫描媒体库「%s」...", lib.Name), "")
+	res, err := m.scanner.ScanLibrary(ctx, lib)
+	if err != nil {
+		m.updateTask(t, StatusFailed, 100, fmt.Sprintf("扫描「%s」失败", lib.Name), err.Error())
+		return
+	}
+
+	msg := fmt.Sprintf("扫描「%s」完成：新增 %d，更新 %d，关联 %d，入队刮削 %d，清理失效 %d",
+		lib.Name, res.Added, res.Updated, res.Linked, res.QueuedScrape, res.Removed)
+	m.updateTask(t, StatusSucceeded, 100, msg, "")
+	m.emitEvent("library:updated", lib.Name)
+}
+
+func (m *Manager) runOrganize(ctx context.Context, t *model.Task) {
+	if m.organizer == nil {
+		m.updateTask(t, StatusFailed, 100, "整理器未初始化", "organizer is nil")
+		return
+	}
+	fileIDs := payloadUintSlice(t.Payload, "fileIds")
+	if len(fileIDs) == 0 {
+		m.updateTask(t, StatusFailed, 100, "缺少待整理文件", "empty fileIds")
+		return
+	}
+
+	cfg := m.getConfig()
+	m.updateTask(t, StatusRunning, 5, fmt.Sprintf("开始整理 %d 个本地文件...", len(fileIDs)), "")
+
+	succeeded := 0
+	var errs []string
+	for i, fid := range fileIDs {
+		if ctx.Err() != nil {
+			m.updateTask(t, StatusCancelled, 100, "整理任务已取消", ctx.Err().Error())
+			return
+		}
+		var mf model.MediaFile
+		if err := m.db.First(&mf, fid).Error; err != nil {
+			errs = append(errs, fmt.Sprintf("file#%d: %v", fid, err))
+			continue
+		}
+		if mf.MetadataID == nil {
+			errs = append(errs, fmt.Sprintf("file#%d: 尚未关联元数据", fid))
+			continue
+		}
+		var meta model.Metadata
+		if err := m.db.First(&meta, *mf.MetadataID).Error; err != nil {
+			errs = append(errs, fmt.Sprintf("file#%d: 元数据不存在", fid))
+			continue
+		}
+		var lib model.Library
+		if err := m.db.First(&lib, mf.LibraryID).Error; err != nil {
+			errs = append(errs, fmt.Sprintf("file#%d: 媒体库不存在", fid))
+			continue
+		}
+
+		progress := 10 + ((i + 1) * 85 / len(fileIDs))
+		m.updateTask(t, StatusRunning, progress, fmt.Sprintf("正在整理 %s (%d/%d)...", meta.Number, i+1, len(fileIDs)), "")
+
+		if _, err := m.organizer.OrganizeFile(ctx, &mf, &meta, &lib, cfg); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", meta.Number, err))
+			continue
+		}
+		succeeded++
+	}
+
+	if succeeded == 0 {
+		m.updateTask(t, StatusFailed, 100, "整理失败", strings.Join(errs, "; "))
+		return
+	}
+	msg := fmt.Sprintf("整理完成：成功 %d / %d", succeeded, len(fileIDs))
+	errStr := strings.Join(errs, "; ")
+	m.updateTask(t, StatusSucceeded, 100, msg, errStr)
+	m.emitEvent("library:updated", "organize")
+}
+
+func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
+	number, _ := t.Payload["number"].(string)
+	number = strings.TrimSpace(number)
+	if number == "" {
+		m.updateTask(t, StatusFailed, 100, "任务参数缺少番号", "missing number")
+		return
+	}
+	requestedSites := payloadStringSlice(t.Payload, "sites")
+	forceRefetch, _ := t.Payload["forceRefetch"].(bool)
+
+	cfg := m.getConfig()
+	order := requestedSites
+	if len(order) == 0 {
+		order = cfg.Scraping.SiteOrder
+	}
+	targetSites := m.registry.ResolveOrder(order)
+	if len(targetSites) == 0 {
+		m.updateTask(t, StatusFailed, 100, "没有可用的刮削站点", "no scraping sites configured")
+		return
+	}
+
+	m.updateTask(t, StatusRunning, 5, fmt.Sprintf("开始刮削 %s (%d 个站点)", number, len(targetSites)), "")
+
+	var existing model.Metadata
+	hasExisting := false
+	if err := m.db.Where("number = ? COLLATE NOCASE", number).First(&existing).Error; err == nil {
+		hasExisting = true
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		m.updateTask(t, StatusFailed, 100, "查询现有元数据失败", err.Error())
+		return
+	}
+
+	client, err := m.newHTTPClient(cfg.Network.ProxyURL, cfg.Network.TimeoutSeconds)
+	if err != nil {
+		m.updateTask(t, StatusFailed, 100, "初始化网络客户端失败", err.Error())
+		return
+	}
+
+	rawBySite := make(map[string]*scraper.RawMetadata)
+	newFetched := make(map[string]*scraper.RawMetadata)
+	urlReferer := make(map[string]string)
+
+	if hasExisting && len(existing.Raw) > 0 {
+		for siteName, rawMap := range existing.Raw {
+			if rm, rErr := scraper.RawMetadataFromMap(siteName, rawMap); rErr == nil && rm != nil {
+				rawBySite[siteName] = rm
+			}
+		}
+	}
+
+	var siteErrors []string
+	hitCount := 0
+
+	for i, site := range targetSites {
+		if ctx.Err() != nil {
+			m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
+			return
+		}
+
+		siteName := site.Name()
+		progress := 10 + ((i + 1) * 60 / len(targetSites))
+
+		if !forceRefetch {
+			if cached, ok := rawBySite[siteName]; ok && cached != nil {
+				hitCount++
+				m.recordSiteReferers(site, cached, cfg, urlReferer)
+				m.updateTask(t, StatusRunning, progress, fmt.Sprintf("复用 %s 本地缓存 (%s)", site.DisplayName(), number), "")
+				continue
+			}
+		}
+
+		m.updateTask(t, StatusRunning, progress-5, fmt.Sprintf("正在从 %s 刮削 %s...", site.DisplayName(), number), "")
+		opts := scraper.FetchOptions{
+			ProxyURL:       cfg.Network.ProxyURL,
+			TimeoutSeconds: cfg.Network.TimeoutSeconds,
+			BaseURL:        cfg.Scraping.SiteMirrors[siteName],
+			Cookie:         cfg.Scraping.SiteCookies[siteName],
+		}
+
+		rm, fetchErr := site.Fetch(ctx, client, number, opts)
+		if fetchErr != nil {
+			siteErrors = append(siteErrors, fmt.Sprintf("%s: %v", siteName, fetchErr))
+			continue
+		}
+		if rm != nil {
+			hitCount++
+			rawBySite[siteName] = rm
+			newFetched[siteName] = rm
+			m.recordSiteReferers(site, rm, cfg, urlReferer)
+		}
+	}
+
+	if len(rawBySite) == 0 {
+		errSummary := strings.Join(siteErrors, "; ")
+		if errSummary == "" {
+			errSummary = "所有站点均未找到该番号"
+		}
+		m.updateTask(t, StatusFailed, 100, fmt.Sprintf("刮削 %s 失败", number), errSummary)
+		return
+	}
+
+	m.updateTask(t, StatusRunning, 75, fmt.Sprintf("正在聚合 %s 多源元数据...", number), "")
+
+	aggOrder := cfg.Scraping.SiteOrder
+	if len(aggOrder) == 0 {
+		aggOrder = order
+	}
+	agg := aggregate.Aggregate(number, rawBySite, aggOrder, cfg.Scraping.FieldPriority)
+
+	var meta model.Metadata
+	if hasExisting {
+		meta = existing
+	} else {
+		meta = model.Metadata{
+			Number:      number,
+			ContentType: parsing.GuessContentType(number),
+			Title:       number,
+		}
+	}
+	aggregate.ApplyAuto(&meta, agg, newFetched)
+
+	m.updateTask(t, StatusRunning, 85, fmt.Sprintf("正在下载 %s 封面与资源...", number), "")
+	m.downloadConfiguredResources(ctx, client, &meta, cfg.Scraping.DownloadResources, urlReferer)
+
+	if hasExisting {
+		if err := m.db.Save(&meta).Error; err != nil {
+			m.updateTask(t, StatusFailed, 100, "保存元数据失败", err.Error())
+			return
+		}
+	} else {
+		if err := m.db.Create(&meta).Error; err != nil {
+			m.updateTask(t, StatusFailed, 100, "写入元数据失败", err.Error())
+			return
+		}
+	}
+
+	// Automatically link any unlinked local video files matching this number!
+	if m.scanner != nil {
+		if linkedCnt, autoOrgIDs, linkErr := m.scanner.AutoLinkByMetadata(&meta); linkErr == nil && linkedCnt > 0 {
+			if len(autoOrgIDs) > 0 {
+				_, _ = m.EnqueueOrganize(autoOrgIDs)
+			}
+		}
+	}
+
+	msg := fmt.Sprintf("完成 %s（命中 %d 个站点）", meta.Number, hitCount)
+	if len(siteErrors) > 0 {
+		msg += fmt.Sprintf("，部分站点跳过: %s", strings.Join(siteErrors, "; "))
+	}
+	m.updateTask(t, StatusSucceeded, 100, msg, "")
+	m.emitEvent("metadata:updated", meta.ID)
+}
+
+func (m *Manager) recordSiteReferers(site scraper.Site, rm *scraper.RawMetadata, cfg config.Config, out map[string]string) {
+	if !site.SameOriginReferer() {
+		return
+	}
+	ref := strings.TrimSpace(cfg.Scraping.SiteMirrors[site.Name()])
+	if ref == "" {
+		ref = site.DefaultBaseURL()
+	}
+	if u, err := url.Parse(ref); err == nil && u.Scheme != "" && u.Host != "" {
+		ref = u.Scheme + "://" + u.Host + "/"
+	}
+	for _, u := range rm.PosterURLs {
+		out[u] = ref
+	}
+	for _, u := range rm.ThumbURLs {
+		out[u] = ref
+	}
+	for _, u := range rm.Extrafanart {
+		out[u] = ref
+	}
+}
+
+func (m *Manager) downloadConfiguredResources(
+	ctx context.Context,
+	client scraper.HTTPClient,
+	meta *model.Metadata,
+	downloadKinds []string,
+	urlReferer map[string]string,
+) {
+	if m.resStore == nil {
+		return
+	}
+	want := make(map[string]bool, len(downloadKinds))
+	for _, k := range downloadKinds {
+		want[strings.ToLower(strings.TrimSpace(k))] = true
+	}
+
+	downloadFirst := func(urls []string) {
+		for _, u := range urls {
+			if _, err := m.resStore.Download(ctx, client, u, urlReferer[u]); err == nil {
+				return
+			}
+		}
+	}
+
+	if want["poster"] {
+		downloadFirst(meta.PosterURLs)
+	}
+	if want["thumb"] {
+		downloadFirst(meta.ThumbURLs)
+	}
+	if want["extrafanart"] {
+		for _, stills := range meta.Extrafanart {
+			for _, u := range stills {
+				_, _ = m.resStore.Download(ctx, client, u, urlReferer[u])
+			}
+			break
+		}
+	}
+}

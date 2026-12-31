@@ -1,0 +1,12 @@
+.task
+.wails
+bin
+build/bin
+data/
+frontend/dist
+frontend/node_modules
+build/ios/xcode/wails-path.env
+*.exe
+*.db
+*.db-wal
+*.db-shm

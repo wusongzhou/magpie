@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=My Product
+Comment=A magpie application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/magpie.exe %u
+Terminal=false
+Type=Application
+Icon=magpie.exe
+Categories=Utility;
+StartupWMClass=magpie.exe
+
+ 

@@ -1,0 +1,77 @@
+package app
+
+import (
+	"runtime"
+
+	"gorm.io/gorm"
+
+	"magpie/internal/model"
+)
+
+const AppVersion = "0.1.0"
+
+type AppInfo struct {
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	DataDir   string `json:"dataDir"`
+	DBPath    string `json:"dbPath"`
+	GoVersion string `json:"goVersion"`
+	OS        string `json:"os"`
+}
+
+type DashboardStats struct {
+	MetadataCount   int64 `json:"metadataCount"`
+	MediaFileCount  int64 `json:"mediaFileCount"`
+	LibraryCount    int64 `json:"libraryCount"`
+	TaskCount       int64 `json:"taskCount"`
+	ResourceCount   int64 `json:"resourceCount"`
+	UnlinkedFiles   int64 `json:"unlinkedFiles"`
+}
+
+type SystemService struct {
+	db      *gorm.DB
+	dataDir string
+	dbPath  string
+}
+
+func NewSystemService(db *gorm.DB, dataDir string, dbPath string) *SystemService {
+	return &SystemService{
+		db:      db,
+		dataDir: dataDir,
+		dbPath:  dbPath,
+	}
+}
+
+func (s *SystemService) GetAppInfo() AppInfo {
+	return AppInfo{
+		Name:      "Magpie",
+		Version:   AppVersion,
+		DataDir:   s.dataDir,
+		DBPath:    s.dbPath,
+		GoVersion: runtime.Version(),
+		OS:        runtime.GOOS,
+	}
+}
+
+func (s *SystemService) GetDashboardStats() (DashboardStats, error) {
+	var stats DashboardStats
+	if err := s.db.Model(&model.Metadata{}).Count(&stats.MetadataCount).Error; err != nil {
+		return stats, err
+	}
+	if err := s.db.Model(&model.MediaFile{}).Count(&stats.MediaFileCount).Error; err != nil {
+		return stats, err
+	}
+	if err := s.db.Model(&model.MediaFile{}).Where("metadata_id IS NULL").Count(&stats.UnlinkedFiles).Error; err != nil {
+		return stats, err
+	}
+	if err := s.db.Model(&model.Library{}).Count(&stats.LibraryCount).Error; err != nil {
+		return stats, err
+	}
+	if err := s.db.Model(&model.Task{}).Count(&stats.TaskCount).Error; err != nil {
+		return stats, err
+	}
+	if err := s.db.Model(&model.Resource{}).Count(&stats.ResourceCount).Error; err != nil {
+		return stats, err
+	}
+	return stats, nil
+}

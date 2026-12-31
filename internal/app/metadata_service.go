@@ -1,0 +1,517 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"magpie/internal/core/aggregate"
+	"magpie/internal/core/parsing"
+	"magpie/internal/core/resource"
+	"magpie/internal/core/scraper"
+	"magpie/internal/model"
+)
+
+type MetadataListRequest struct {
+	Keyword     string `json:"keyword"`
+	ContentType string `json:"contentType"`
+	Page        int    `json:"page"`
+	PageSize    int    `json:"pageSize"`
+}
+
+type MetadataItem struct {
+	ID             uint              `json:"id"`
+	Number         string            `json:"number"`
+	ContentType    string            `json:"contentType"`
+	Title          string            `json:"title"`
+	OriginalTitle  string            `json:"originalTitle"`
+	ReleaseDate    string            `json:"releaseDate"`
+	Runtime        int               `json:"runtime"`
+	Plot           string            `json:"plot"`
+	Studio         string            `json:"studio"`
+	Publisher      string            `json:"publisher"`
+	Series         string            `json:"series"`
+	Director       string            `json:"director"`
+	Actors         []string          `json:"actors"`
+	Tags           []string          `json:"tags"`
+	PosterURLs     []string          `json:"posterUrls"`
+	ThumbURLs      []string          `json:"thumbUrls"`
+	PosterLocalURL string            `json:"posterLocalUrl"`
+	ThumbLocalURL  string            `json:"thumbLocalUrl"`
+	FieldSources   map[string]string `json:"fieldSources"`
+	LockedFields   []string          `json:"lockedFields"`
+	MediaFileCount int64             `json:"mediaFileCount"`
+	CreatedAt      string            `json:"createdAt"`
+	UpdatedAt      string            `json:"updatedAt"`
+}
+
+type RawSourceSnapshot struct {
+	Site          string   `json:"site"`
+	Title         string   `json:"title"`
+	OriginalTitle string   `json:"originalTitle"`
+	ReleaseDate   string   `json:"releaseDate"`
+	Runtime       int      `json:"runtime"`
+	Plot          string   `json:"plot"`
+	Studio        string   `json:"studio"`
+	Publisher     string   `json:"publisher"`
+	Series        string   `json:"series"`
+	Director      string   `json:"director"`
+	Actors        []string `json:"actors"`
+	Tags          []string `json:"tags"`
+	PosterURLs    []string `json:"posterUrls"`
+	ThumbURLs     []string `json:"thumbUrls"`
+	Score         *float64 `json:"score"`
+	SourceURL     string   `json:"sourceUrl"`
+}
+
+type MetadataDetail struct {
+	Item             MetadataItem        `json:"item"`
+	Scores           map[string]float64  `json:"scores"`
+	Extrafanart      map[string][]string `json:"extrafanart"`
+	ExtrafanartLocal map[string][]string `json:"extrafanartLocal"`
+	Sources          []RawSourceSnapshot `json:"sources"`
+}
+
+type UpdateMetadataRequest struct {
+	Title         *string   `json:"title"`
+	OriginalTitle *string   `json:"originalTitle"`
+	ReleaseDate   *string   `json:"releaseDate"`
+	Runtime       *int      `json:"runtime"`
+	Plot          *string   `json:"plot"`
+	Studio        *string   `json:"studio"`
+	Publisher     *string   `json:"publisher"`
+	Series        *string   `json:"series"`
+	Director      *string   `json:"director"`
+	Actors        *[]string `json:"actors"`
+	Tags          *[]string `json:"tags"`
+}
+
+type MetadataListResponse struct {
+	Items []MetadataItem `json:"items"`
+	Total int64          `json:"total"`
+	Page  int            `json:"page"`
+}
+
+type MetadataService struct {
+	db       *gorm.DB
+	resStore *resource.Store
+}
+
+func NewMetadataService(db *gorm.DB, resStore *resource.Store) *MetadataService {
+	return &MetadataService{
+		db:       db,
+		resStore: resStore,
+	}
+}
+
+func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]string) MetadataItem {
+	actors := m.Actors
+	if actors == nil {
+		actors = []string{}
+	}
+	tags := m.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	posters := m.PosterURLs
+	if posters == nil {
+		posters = []string{}
+	}
+	thumbs := m.ThumbURLs
+	if thumbs == nil {
+		thumbs = []string{}
+	}
+	sources := m.FieldSources
+	if sources == nil {
+		sources = map[string]string{}
+	}
+	locked := m.LockedFields
+	if locked == nil {
+		locked = []string{}
+	}
+	return MetadataItem{
+		ID:             m.ID,
+		Number:         m.Number,
+		ContentType:    m.ContentType,
+		Title:          m.Title,
+		OriginalTitle:  m.OriginalTitle,
+		ReleaseDate:    m.ReleaseDate,
+		Runtime:        m.Runtime,
+		Plot:           m.Plot,
+		Studio:         m.Studio,
+		Publisher:      m.Publisher,
+		Series:         m.Series,
+		Director:       m.Director,
+		Actors:         actors,
+		Tags:           tags,
+		PosterURLs:     posters,
+		ThumbURLs:      thumbs,
+		PosterLocalURL: resource.FirstLocalURL(posters, resLookup),
+		ThumbLocalURL:  resource.FirstLocalURL(thumbs, resLookup),
+		FieldSources:   sources,
+		LockedFields:   locked,
+		MediaFileCount: fileCount,
+		CreatedAt:      m.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:      m.UpdatedAt.Format(time.RFC3339),
+	}
+}
+
+func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, error) {
+	page := req.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := req.PageSize
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 24
+	}
+
+	q := s.db.Model(&model.Metadata{})
+	if kw := strings.TrimSpace(req.Keyword); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("number LIKE ? OR title LIKE ? OR studio LIKE ?", like, like, like)
+	}
+	if ct := strings.TrimSpace(req.ContentType); ct != "" {
+		q = q.Where("content_type = ?", ct)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return MetadataListResponse{}, err
+	}
+
+	var rows []model.Metadata
+	if err := q.Order("created_at DESC, id DESC").
+		Offset((page - 1) * pageSize).
+		Limit(pageSize).
+		Find(&rows).Error; err != nil {
+		return MetadataListResponse{}, err
+	}
+
+	counts := make(map[uint]int64, len(rows))
+	var allURLs []string
+	if len(rows) > 0 {
+		ids := make([]uint, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+			allURLs = append(allURLs, r.PosterURLs...)
+			allURLs = append(allURLs, r.ThumbURLs...)
+		}
+		type countRow struct {
+			MetadataID uint
+			Cnt        int64
+		}
+		var cntRows []countRow
+		if err := s.db.Model(&model.MediaFile{}).
+			Select("metadata_id, COUNT(*) AS cnt").
+			Where("metadata_id IN ?", ids).
+			Group("metadata_id").
+			Scan(&cntRows).Error; err != nil {
+			return MetadataListResponse{}, err
+		}
+		for _, cr := range cntRows {
+			counts[cr.MetadataID] = cr.Cnt
+		}
+	}
+
+	resLookup := s.resStore.LookupLocalURLs(allURLs)
+	items := make([]MetadataItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, toMetadataItem(r, counts[r.ID], resLookup))
+	}
+
+	return MetadataListResponse{
+		Items: items,
+		Total: total,
+		Page:  page,
+	}, nil
+}
+
+func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
+	var row model.Metadata
+	if err := s.db.First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("未找到 ID=%d 的元数据条目", id)
+		}
+		return nil, err
+	}
+	var fileCount int64
+	if err := s.db.Model(&model.MediaFile{}).Where("metadata_id = ?", row.ID).Count(&fileCount).Error; err != nil {
+		return nil, err
+	}
+
+	var urls []string
+	urls = append(urls, row.PosterURLs...)
+	urls = append(urls, row.ThumbURLs...)
+	for _, stills := range row.Extrafanart {
+		urls = append(urls, stills...)
+	}
+	resLookup := s.resStore.LookupLocalURLs(urls)
+
+	extrafanart := row.Extrafanart
+	if extrafanart == nil {
+		extrafanart = map[string][]string{}
+	}
+	extrafanartLocal := make(map[string][]string, len(extrafanart))
+	for site, stills := range extrafanart {
+		localList := make([]string, 0, len(stills))
+		for _, u := range stills {
+			if l, ok := resLookup[u]; ok {
+				localList = append(localList, l)
+			}
+		}
+		if len(localList) > 0 {
+			extrafanartLocal[site] = localList
+		}
+	}
+
+	scores := row.Scores
+	if scores == nil {
+		scores = map[string]float64{}
+	}
+
+	var siteNames []string
+	for k := range row.Raw {
+		siteNames = append(siteNames, k)
+	}
+	sort.Strings(siteNames)
+
+	sources := make([]RawSourceSnapshot, 0, len(siteNames))
+	for _, site := range siteNames {
+		rm, err := scraper.RawMetadataFromMap(site, row.Raw[site])
+		if err != nil || rm == nil {
+			continue
+		}
+		actorNames := make([]string, 0, len(rm.Actors))
+		for _, a := range rm.Actors {
+			if strings.TrimSpace(a.Name) != "" {
+				actorNames = append(actorNames, a.Name)
+			}
+		}
+		tags := rm.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		posters := rm.PosterURLs
+		if posters == nil {
+			posters = []string{}
+		}
+		thumbs := rm.ThumbURLs
+		if thumbs == nil {
+			thumbs = []string{}
+		}
+		sources = append(sources, RawSourceSnapshot{
+			Site:          site,
+			Title:         rm.Title,
+			OriginalTitle: rm.OriginalTitle,
+			ReleaseDate:   rm.ReleaseDate,
+			Runtime:       rm.Runtime,
+			Plot:          rm.Plot,
+			Studio:        rm.Studio,
+			Publisher:     rm.Publisher,
+			Series:        rm.Series,
+			Director:      rm.Director,
+			Actors:        actorNames,
+			Tags:          tags,
+			PosterURLs:    posters,
+			ThumbURLs:     thumbs,
+			Score:         rm.Score,
+			SourceURL:     rm.SourceURL,
+		})
+	}
+
+	return &MetadataDetail{
+		Item:             toMetadataItem(row, fileCount, resLookup),
+		Scores:           scores,
+		Extrafanart:      extrafanart,
+		ExtrafanartLocal: extrafanartLocal,
+		Sources:          sources,
+	}, nil
+}
+
+// CreateStub creates a minimal metadata record keyed by number (case-insensitive unique).
+func (s *MetadataService) CreateStub(number string) (*MetadataItem, error) {
+	trimmed := parsing.ExtractNumberFromText(number)
+	if trimmed == "" {
+		return nil, fmt.Errorf("番号不能为空")
+	}
+
+	var existing model.Metadata
+	err := s.db.Where("number = ? COLLATE NOCASE", trimmed).First(&existing).Error
+	if err == nil {
+		return nil, fmt.Errorf("番号 %q 已存在", existing.Number)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	row := model.Metadata{
+		Number:      trimmed,
+		ContentType: parsing.GuessContentType(trimmed),
+		Title:       trimmed,
+	}
+	if err := s.db.Create(&row).Error; err != nil {
+		return nil, fmt.Errorf("创建元数据失败: %w", err)
+	}
+
+	item := toMetadataItem(row, 0, nil)
+	return &item, nil
+}
+
+func mergeLockedFields(existing []string, add []string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(add))
+	out := make([]string, 0, len(existing)+len(add))
+	for _, f := range existing {
+		if _, dup := seen[f]; !dup && f != "" {
+			seen[f] = struct{}{}
+			out = append(out, f)
+		}
+	}
+	for _, f := range add {
+		if _, dup := seen[f]; !dup && f != "" {
+			seen[f] = struct{}{}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// UpdateFields performs a manual partial update (WriteModeManual):
+// only non-nil fields are updated, and those fields are automatically added to LockedFields.
+func (s *MetadataService) UpdateFields(id uint, req UpdateMetadataRequest) (*MetadataDetail, error) {
+	var row model.Metadata
+	if err := s.db.First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("未找到 ID=%d 的元数据条目", id)
+		}
+		return nil, err
+	}
+
+	if row.FieldSources == nil {
+		row.FieldSources = map[string]string{}
+	}
+	var touched []string
+
+	if req.Title != nil {
+		row.Title = strings.TrimSpace(*req.Title)
+		row.FieldSources[aggregate.FieldTitle] = "manual"
+		touched = append(touched, aggregate.FieldTitle)
+	}
+	if req.OriginalTitle != nil {
+		row.OriginalTitle = strings.TrimSpace(*req.OriginalTitle)
+		row.FieldSources[aggregate.FieldOriginalTitle] = "manual"
+		touched = append(touched, aggregate.FieldOriginalTitle)
+	}
+	if req.ReleaseDate != nil {
+		row.ReleaseDate = strings.TrimSpace(*req.ReleaseDate)
+		row.FieldSources[aggregate.FieldReleaseDate] = "manual"
+		touched = append(touched, aggregate.FieldReleaseDate)
+	}
+	if req.Runtime != nil {
+		row.Runtime = *req.Runtime
+		row.FieldSources[aggregate.FieldRuntime] = "manual"
+		touched = append(touched, aggregate.FieldRuntime)
+	}
+	if req.Plot != nil {
+		row.Plot = strings.TrimSpace(*req.Plot)
+		row.FieldSources[aggregate.FieldPlot] = "manual"
+		touched = append(touched, aggregate.FieldPlot)
+	}
+	if req.Studio != nil {
+		row.Studio = strings.TrimSpace(*req.Studio)
+		row.FieldSources[aggregate.FieldStudio] = "manual"
+		touched = append(touched, aggregate.FieldStudio)
+	}
+	if req.Publisher != nil {
+		row.Publisher = strings.TrimSpace(*req.Publisher)
+		row.FieldSources[aggregate.FieldPublisher] = "manual"
+		touched = append(touched, aggregate.FieldPublisher)
+	}
+	if req.Series != nil {
+		row.Series = strings.TrimSpace(*req.Series)
+		row.FieldSources[aggregate.FieldSeries] = "manual"
+		touched = append(touched, aggregate.FieldSeries)
+	}
+	if req.Director != nil {
+		row.Director = strings.TrimSpace(*req.Director)
+		row.FieldSources[aggregate.FieldDirector] = "manual"
+		touched = append(touched, aggregate.FieldDirector)
+	}
+	if req.Actors != nil {
+		row.Actors = *req.Actors
+		row.FieldSources[aggregate.FieldActors] = "manual"
+		touched = append(touched, aggregate.FieldActors)
+	}
+	if req.Tags != nil {
+		row.Tags = *req.Tags
+		row.FieldSources[aggregate.FieldTags] = "manual"
+		touched = append(touched, aggregate.FieldTags)
+	}
+
+	if len(touched) > 0 {
+		row.LockedFields = mergeLockedFields(row.LockedFields, touched)
+		if err := s.db.Save(&row).Error; err != nil {
+			return nil, fmt.Errorf("更新元数据失败: %w", err)
+		}
+	}
+
+	return s.GetByID(row.ID)
+}
+
+// SetLockedFields replaces the field lock set on a metadata entry.
+func (s *MetadataService) SetLockedFields(id uint, lockedFields []string) (*MetadataDetail, error) {
+	var row model.Metadata
+	if err := s.db.First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("未找到 ID=%d 的元数据条目", id)
+		}
+		return nil, err
+	}
+	allowed := make(map[string]struct{}, len(aggregate.AllLockableFields))
+	for _, f := range aggregate.AllLockableFields {
+		allowed[f] = struct{}{}
+	}
+	clean := make([]string, 0, len(lockedFields))
+	seen := make(map[string]struct{}, len(lockedFields))
+	for _, f := range lockedFields {
+		if _, ok := allowed[f]; !ok {
+			continue
+		}
+		if _, dup := seen[f]; dup {
+			continue
+		}
+		seen[f] = struct{}{}
+		clean = append(clean, f)
+	}
+	row.LockedFields = clean
+	if err := s.db.Model(&row).UpdateColumn("locked_fields", row.LockedFields).Error; err != nil {
+		return nil, fmt.Errorf("更新字段锁失败: %w", err)
+	}
+	return s.GetByID(row.ID)
+}
+
+// Delete removes a metadata entry and nullifies linked media_files (preserving disk indexes).
+func (s *MetadataService) Delete(id uint) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.MediaFile{}).
+			Where("metadata_id = ?", id).
+			Updates(map[string]any{"metadata_id": nil, "status": "pending"}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("metadata_id = ?", id).Delete(&model.MetadataUserTag{}).Error; err != nil {
+			return err
+		}
+		res := tx.Delete(&model.Metadata{}, id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("未找到 ID=%d 的元数据条目", id)
+		}
+		return nil
+	})
+}
