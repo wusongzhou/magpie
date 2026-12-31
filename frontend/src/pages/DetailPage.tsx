@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input, Textarea } from "../components/ui/input";
+import { PageLoading } from "../components/ui/loading";
 import {
   Select,
   SelectContent,
@@ -440,7 +441,7 @@ export default function DetailPage() {
   };
 
   if (loading && !detail) {
-    return <div className="py-28 text-center font-serif text-lg text-muted-foreground">加载中</div>;
+    return <PageLoading label="加载档案详情..." />;
   }
 
   if (!detail) {

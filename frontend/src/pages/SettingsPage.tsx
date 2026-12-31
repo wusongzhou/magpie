@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 import {
   AcpService,
@@ -31,6 +32,7 @@ import {
   toStringRecord,
 } from "../lib/constants";
 import { cn } from "../lib/utils";
+import { PILL_SPRING } from "../lib/motion";
 
 interface SettingsPageProps {
   appInfo: AppInfo | null;
@@ -462,14 +464,21 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                       type="button"
                       onClick={() => setActiveRouteType(ct.key)}
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors cursor-pointer",
-                        active
-                          ? "bg-foreground text-background"
-                          : "text-muted-foreground hover:text-foreground",
+                        "relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors cursor-pointer",
+                        active ? "text-background" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{ct.label}</span>
-                      <span className="font-mono text-[10px] opacity-70">{count}</span>
+                      {active && (
+                        <motion.span
+                          layoutId="route-type-pill"
+                          transition={PILL_SPRING}
+                          className="absolute inset-0 rounded-full bg-foreground"
+                        />
+                      )}
+                      <span className="relative z-10">{ct.label}</span>
+                      <span className="relative z-10 font-mono text-[10px] opacity-70">
+                        {count}
+                      </span>
                     </button>
                   );
                 })}

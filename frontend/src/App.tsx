@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import { MotionConfig } from "motion/react";
 import { Toaster } from "sonner";
 import { SystemService, type AppInfo } from "../bindings/magpie/internal/app";
 import AppLayout from "./components/AppLayout";
@@ -28,28 +29,30 @@ export default function App() {
   }, []);
 
   return (
-    <HashRouter>
-      <Toaster
-        position="top-right"
-        theme="light"
-        toastOptions={{
-          className: "!rounded-xl !border-border !bg-card !text-foreground",
-        }}
-      />
-      <AppLayout>
-        <Routes>
-          <Route path="/" element={<LibraryPage />} />
-          <Route path="/metadata/:id" element={<DetailPage />} />
-          <Route path="/actors" element={<ActorsPage />} />
-          <Route path="/libraries" element={<MediaLibrariesPage />} />
-          <Route path="/feeds" element={<FeedsPage />} />
-          <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/assistant" element={<AssistantPage />} />
-          <Route path="/logs" element={<LogsPage />} />
-          <Route path="/settings" element={<SettingsPage appInfo={appInfo} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </AppLayout>
-    </HashRouter>
+    <MotionConfig reducedMotion="user">
+      <HashRouter>
+        <Toaster
+          position="top-right"
+          theme="light"
+          toastOptions={{
+            className: "!rounded-lg !border-border !bg-card !text-foreground",
+          }}
+        />
+        <AppLayout>
+          <Routes>
+            <Route path="/" element={<LibraryPage />} />
+            <Route path="/metadata/:id" element={<DetailPage />} />
+            <Route path="/actors" element={<ActorsPage />} />
+            <Route path="/libraries" element={<MediaLibrariesPage />} />
+            <Route path="/feeds" element={<FeedsPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/assistant" element={<AssistantPage />} />
+            <Route path="/logs" element={<LogsPage />} />
+            <Route path="/settings" element={<SettingsPage appInfo={appInfo} />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </AppLayout>
+      </HashRouter>
+    </MotionConfig>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { AnimatePresence, motion } from "motion/react";
 import {
   CornerDownLeft,
   Plug,
@@ -19,6 +20,7 @@ import type {
 } from "../../bindings/magpie/internal/core/acp";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/input";
+import { SUBTLE_FADE } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 interface ToolCallItem {
@@ -341,8 +343,11 @@ export default function AssistantPage() {
         ) : (
           <div className="mx-auto max-w-3xl space-y-8">
             {messages.map((msg) => (
-              <article
+              <motion.article
                 key={msg.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={SUBTLE_FADE}
                 className={cn(
                   "space-y-2.5",
                   msg.role === "user"
@@ -391,43 +396,51 @@ export default function AssistantPage() {
                 )}
 
                 {msg.error && <p className="font-mono text-xs text-destructive">{msg.error}</p>}
-              </article>
+              </motion.article>
             ))}
 
-            {permission && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/50 bg-accent/5 px-4 py-3">
-                <div className="flex items-center gap-2 text-xs text-foreground">
-                  <ShieldAlert className="h-4 w-4 text-accent" />
-                  <span>请求执行：</span>
-                  <span className="font-mono font-medium">{permission.title}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {permission.options.length > 0 ? (
-                    permission.options.map((opt) => (
-                      <Button
-                        key={opt.optionId}
-                        size="sm"
-                        variant={opt.kind.startsWith("reject") ? "outline" : "default"}
-                        onClick={() => void handlePermission(opt.optionId, false)}
-                      >
-                        {opt.name}
+            <AnimatePresence>
+              {permission && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={SUBTLE_FADE}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/50 bg-accent/5 px-4 py-3"
+                >
+                  <div className="flex items-center gap-2 text-xs text-foreground">
+                    <ShieldAlert className="h-4 w-4 text-accent" />
+                    <span>请求执行：</span>
+                    <span className="font-mono font-medium">{permission.title}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {permission.options.length > 0 ? (
+                      permission.options.map((opt) => (
+                        <Button
+                          key={opt.optionId}
+                          size="sm"
+                          variant={opt.kind.startsWith("reject") ? "outline" : "default"}
+                          onClick={() => void handlePermission(opt.optionId, false)}
+                        >
+                          {opt.name}
+                        </Button>
+                      ))
+                    ) : (
+                      <Button size="sm" onClick={() => void handlePermission("allow_once", false)}>
+                        允许
                       </Button>
-                    ))
-                  ) : (
-                    <Button size="sm" onClick={() => void handlePermission("allow_once", false)}>
-                      允许
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handlePermission("", true)}
+                    >
+                      拒绝
                     </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handlePermission("", true)}
-                  >
-                    拒绝
-                  </Button>
-                </div>
-              </div>
-            )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div ref={bottomRef} />
           </div>

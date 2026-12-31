@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { TableSkeleton } from "../components/ui/loading";
 import { Switch } from "../components/ui/switch";
 import {
   Table,
@@ -30,6 +31,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs"
 export default function FeedsPage() {
   const [feeds, setFeeds] = useState<FeedDTO[]>([]);
   const [items, setItems] = useState<FeedItemDTO[]>([]);
+  const [loading, setLoading] = useState(true);
   const [fetchingId, setFetchingId] = useState<number | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -39,6 +41,7 @@ export default function FeedsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const loadAll = useCallback(async () => {
+    setLoading(true);
     try {
       const [feedList, itemList] = await Promise.all([
         FeedService.List(),
@@ -48,6 +51,8 @@ export default function FeedsPage() {
       setItems(itemList ?? []);
     } catch (err) {
       toast.error(`加载失败: ${String(err)}`);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -130,7 +135,9 @@ export default function FeedsPage() {
           </TabsList>
 
           <TabsContent value="feeds" className="pt-6">
-            {feeds.length === 0 ? (
+            {loading && feeds.length === 0 ? (
+              <TableSkeleton rows={4} columns={6} label="加载订阅源..." />
+            ) : feeds.length === 0 ? (
               <div className="py-24 text-center">
                 <p className="font-serif text-xl text-foreground">尚无订阅源</p>
                 <button
@@ -200,7 +207,9 @@ export default function FeedsPage() {
           </TabsContent>
 
           <TabsContent value="items" className="pt-6">
-            {items.length === 0 ? (
+            {loading && items.length === 0 ? (
+              <TableSkeleton rows={6} columns={4} label="加载发现记录..." />
+            ) : items.length === 0 ? (
               <div className="py-20 text-center text-sm text-muted-foreground">暂无发现记录</div>
             ) : (
               <Table>

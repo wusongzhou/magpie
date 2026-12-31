@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input, Textarea } from "../components/ui/input";
+import { TableSkeleton } from "../components/ui/loading";
 import {
   Select,
   SelectContent,
@@ -158,62 +159,66 @@ export default function ActorsPage() {
       </div>
 
       <div className="mt-6">
-        {actors.length === 0 ? (
+        {loading && actors.length === 0 ? (
+          <TableSkeleton rows={6} columns={5} label="加载演员档案..." />
+        ) : actors.length === 0 ? (
           <div className="py-28 text-center font-serif text-xl text-muted-foreground">
-            {loading ? "加载中" : "尚无演员档案"}
+            尚无演员档案
           </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>姓名</TableHead>
-                <TableHead>别名</TableHead>
-                <TableHead className="w-24">性别</TableHead>
-                <TableHead className="w-24">作品数</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {actors.map((a) => (
-                <TableRow key={a.id}>
-                  <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => void openActor(a.id)}
-                      className="font-medium text-foreground hover:text-accent cursor-pointer"
-                    >
-                      {a.name}
-                    </button>
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {(a.aliases ?? []).length > 0 ? (a.aliases ?? []).join(" / ") : "—"}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {a.gender || "unknown"}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{a.filmCount}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="inline-flex items-center gap-3 text-xs">
+          <div className={loading ? "opacity-60 transition-opacity" : ""}>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>姓名</TableHead>
+                  <TableHead>别名</TableHead>
+                  <TableHead className="w-24">性别</TableHead>
+                  <TableHead className="w-24">作品数</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {actors.map((a) => (
+                  <TableRow key={a.id}>
+                    <TableCell>
                       <button
                         type="button"
                         onClick={() => void openActor(a.id)}
-                        className="text-foreground hover:text-accent cursor-pointer"
+                        className="font-medium text-foreground hover:text-accent cursor-pointer"
                       >
-                        档案
+                        {a.name}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(a)}
-                        className="text-muted-foreground hover:text-destructive cursor-pointer"
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {(a.aliases ?? []).length > 0 ? (a.aliases ?? []).join(" / ") : "—"}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {a.gender || "unknown"}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{a.filmCount}</TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center gap-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => void openActor(a.id)}
+                          className="text-foreground hover:text-accent cursor-pointer"
+                        >
+                          档案
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(a)}
+                          className="text-muted-foreground hover:text-destructive cursor-pointer"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </div>
 

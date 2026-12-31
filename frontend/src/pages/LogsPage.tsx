@@ -7,6 +7,7 @@ import { LogEntry } from "../../bindings/events";
 import { SystemService } from "../../bindings/magpie/internal/app";
 import type { Entry } from "../../bindings/magpie/internal/core/applog";
 import { Button } from "../components/ui/button";
+import { TableSkeleton } from "../components/ui/loading";
 import {
   Select,
   SelectContent,
@@ -39,6 +40,7 @@ const MODULES = [
 export default function LogsPage() {
   const navigate = useNavigate();
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [loading, setLoading] = useState(true);
   const [level, setLevel] = useState("");
   const [moduleName, setModuleName] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -47,11 +49,14 @@ export default function LogsPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const loadLogs = useCallback(async () => {
+    setLoading(true);
     try {
       const list = await SystemService.ListLogs("", "", "", 500);
       setEntries(list ?? []);
     } catch (err) {
       toast.error(`加载日志失败: ${String(err)}`);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -206,7 +211,9 @@ export default function LogsPage() {
 
       {/* Monospace Log Stream */}
       <div className="flex-1 overflow-y-auto py-3 font-mono text-xs">
-        {filtered.length === 0 ? (
+        {loading && entries.length === 0 ? (
+          <TableSkeleton rows={8} columns={4} label="加载运行日志..." />
+        ) : filtered.length === 0 ? (
           <div className="py-24 text-center font-sans text-sm text-muted-foreground">暂无日志</div>
         ) : (
           <div className="divide-y divide-border/40">

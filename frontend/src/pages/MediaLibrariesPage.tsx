@@ -13,6 +13,7 @@ import {
 } from "../../bindings/magpie/internal/app";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
+import { TableSkeleton } from "../components/ui/loading";
 import {
   Dialog,
   DialogContent,
@@ -89,6 +90,8 @@ export default function MediaLibrariesPage() {
 
   const [libraries, setLibraries] = useState<LibraryItem[]>([]);
   const [files, setFiles] = useState<MediaFileItem[]>([]);
+  const [loadingLibs, setLoadingLibs] = useState(true);
+  const [loadingFiles, setLoadingFiles] = useState(true);
   const [filesTotal, setFilesTotal] = useState(0);
   const [filterLibId, setFilterLibId] = useState<number>(0);
   const [filterStatus, setFilterStatus] = useState<string>("");
@@ -115,15 +118,19 @@ export default function MediaLibrariesPage() {
   } | null>(null);
 
   const loadLibraries = useCallback(async () => {
+    setLoadingLibs(true);
     try {
       const list = await LibraryService.List();
       setLibraries(list ?? []);
     } catch (err) {
       toast.error(`加载失败: ${String(err)}`);
+    } finally {
+      setLoadingLibs(false);
     }
   }, []);
 
   const loadFiles = useCallback(async () => {
+    setLoadingFiles(true);
     try {
       const res = await LibraryService.ListMediaFiles({
         libraryId: filterLibId,
@@ -136,6 +143,8 @@ export default function MediaLibrariesPage() {
       setFilesTotal(res.total);
     } catch (err) {
       toast.error(`加载失败: ${String(err)}`);
+    } finally {
+      setLoadingFiles(false);
     }
   }, [filterLibId, filterStatus, filterKeyword]);
 
@@ -377,7 +386,9 @@ export default function MediaLibrariesPage() {
           </TabsList>
 
           <TabsContent value="libraries" className="pt-6">
-            {libraries.length === 0 ? (
+            {loadingLibs && libraries.length === 0 ? (
+              <TableSkeleton rows={4} columns={5} label="加载媒体库目录..." />
+            ) : libraries.length === 0 ? (
               <div className="py-24 text-center">
                 <p className="font-serif text-xl text-foreground">尚无媒体库</p>
                 <button
@@ -500,130 +511,134 @@ export default function MediaLibrariesPage() {
               )}
             </div>
 
-            {files.length === 0 ? (
+            {loadingFiles && files.length === 0 ? (
+              <TableSkeleton rows={6} columns={6} label="加载本地视频索引..." />
+            ) : files.length === 0 ? (
               <div className="py-20 text-center text-sm text-muted-foreground">
                 暂无本地视频索引
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-10" />
-                    <TableHead>文件</TableHead>
-                    <TableHead>大小</TableHead>
-                    <TableHead>标记</TableHead>
-                    <TableHead>关联档案</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {files.map((file) => {
-                    const flags = [
-                      file.definition ? file.definition.toUpperCase() : "",
-                      file.hasSub ? "中字" : "",
-                      file.mosaic === "cracked"
-                        ? "破解"
-                        : file.mosaic === "leaked"
-                          ? "流出"
-                          : file.mosaic === "uncensored"
-                            ? "无码"
-                            : "",
-                    ].filter(Boolean);
-                    return (
-                      <TableRow key={file.id}>
-                        <TableCell>
-                          <Checkbox
-                            disabled={!file.metadataId}
-                            checked={selectedIds.includes(file.id)}
-                            onCheckedChange={() => toggleSelect(file.id)}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <span
-                            title={file.path}
-                            className="block max-w-[280px] truncate text-sm text-foreground"
-                          >
-                            {file.fileName}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {file.libraryName}
-                          </span>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {formatBytes(file.fileSize)}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {flags.length > 0 ? flags.join(" · ") : "—"}
-                        </TableCell>
-                        <TableCell>
-                          {file.metadataId ? (
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/metadata/${file.metadataId}`)}
-                              className="font-mono text-xs font-medium text-accent hover:underline cursor-pointer"
-                            >
-                              {file.metadataNumber || `#${file.metadataId}`}
-                            </button>
-                          ) : (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {file.extractedNumber || "—"}
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {FILE_STATUS_LABELS[file.status] ?? FILE_STATUS_LABELS.pending}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="inline-flex items-center gap-3 text-xs">
-                            <button
-                              type="button"
+              <div className={loadingFiles ? "opacity-60 transition-opacity" : ""}>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-10" />
+                      <TableHead>文件</TableHead>
+                      <TableHead>大小</TableHead>
+                      <TableHead>标记</TableHead>
+                      <TableHead>关联档案</TableHead>
+                      <TableHead>状态</TableHead>
+                      <TableHead className="text-right">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {files.map((file) => {
+                      const flags = [
+                        file.definition ? file.definition.toUpperCase() : "",
+                        file.hasSub ? "中字" : "",
+                        file.mosaic === "cracked"
+                          ? "破解"
+                          : file.mosaic === "leaked"
+                            ? "流出"
+                            : file.mosaic === "uncensored"
+                              ? "无码"
+                              : "",
+                      ].filter(Boolean);
+                      return (
+                        <TableRow key={file.id}>
+                          <TableCell>
+                            <Checkbox
+                              disabled={!file.metadataId}
+                              checked={selectedIds.includes(file.id)}
+                              onCheckedChange={() => toggleSelect(file.id)}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <span
                               title={file.path}
-                              onClick={() => void handleOpenMedia(file)}
-                              className="text-foreground hover:text-accent cursor-pointer"
+                              className="block max-w-[280px] truncate text-sm text-foreground"
                             >
-                              播放
-                            </button>
-                            <button
-                              type="button"
-                              title="打开所在目录并选中文件"
-                              onClick={() => void handleRevealMedia(file)}
-                              className="text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              目录
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openBindModal(file)}
-                              className="text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              指认
-                            </button>
-                            {file.metadataId && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => void handlePreviewPath(file)}
-                                  className="text-muted-foreground hover:text-foreground cursor-pointer"
-                                >
-                                  预览
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleOrganize([file.id])}
-                                  className="text-foreground hover:text-accent cursor-pointer"
-                                >
-                                  整理
-                                </button>
-                              </>
+                              {file.fileName}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {file.libraryName}
+                            </span>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {formatBytes(file.fileSize)}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {flags.length > 0 ? flags.join(" · ") : "—"}
+                          </TableCell>
+                          <TableCell>
+                            {file.metadataId ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/metadata/${file.metadataId}`)}
+                                className="font-mono text-xs font-medium text-accent hover:underline cursor-pointer"
+                              >
+                                {file.metadataNumber || `#${file.metadataId}`}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {file.extractedNumber || "—"}
+                              </span>
                             )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {FILE_STATUS_LABELS[file.status] ?? FILE_STATUS_LABELS.pending}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="inline-flex items-center gap-3 text-xs">
+                              <button
+                                type="button"
+                                title={file.path}
+                                onClick={() => void handleOpenMedia(file)}
+                                className="text-foreground hover:text-accent cursor-pointer"
+                              >
+                                播放
+                              </button>
+                              <button
+                                type="button"
+                                title="打开所在目录并选中文件"
+                                onClick={() => void handleRevealMedia(file)}
+                                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                目录
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openBindModal(file)}
+                                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                指认
+                              </button>
+                              {file.metadataId && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePreviewPath(file)}
+                                    className="text-muted-foreground hover:text-foreground cursor-pointer"
+                                  >
+                                    预览
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOrganize([file.id])}
+                                    className="text-foreground hover:text-accent cursor-pointer"
+                                  >
+                                    整理
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
             )}
           </TabsContent>
         </Tabs>

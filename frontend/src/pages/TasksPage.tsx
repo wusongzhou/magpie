@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { TableSkeleton } from "../components/ui/loading";
 import {
   Select,
   SelectContent,
@@ -216,7 +217,9 @@ export default function TasksPage() {
           </TabsList>
 
           <TabsContent value="queue" className="pt-6">
-            {tasks.length === 0 ? (
+            {loading && tasks.length === 0 ? (
+              <TableSkeleton rows={6} columns={6} label="加载任务队列..." />
+            ) : tasks.length === 0 ? (
               <div className="py-24 text-center font-serif text-xl text-muted-foreground">
                 暂无任务
               </div>

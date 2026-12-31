@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CloudDownload, Heart, Plus, Search, Trash2 } from "lucide-react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
@@ -15,6 +16,7 @@ import {
 } from "../../bindings/magpie/internal/app";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
+import { GallerySkeleton } from "../components/ui/loading";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +34,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { CONTENT_TYPES } from "../lib/constants";
+import { SUBTLE_FADE } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 export default function LibraryPage() {
@@ -320,12 +323,14 @@ export default function LibraryPage() {
       </div>
 
       {/* Curatorial Gallery Grid */}
-      {items.length === 0 ? (
+      {loading && items.length === 0 ? (
+        <GallerySkeleton count={10} />
+      ) : items.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-28 text-center">
           <p className="font-serif text-2xl font-normal text-foreground">
-            {loading ? "加载中" : total === 0 ? "尚无收录" : "无匹配条目"}
+            {total === 0 ? "尚无收录" : "无匹配条目"}
           </p>
-          {!loading && total === 0 && (
+          {total === 0 && (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
@@ -341,7 +346,12 @@ export default function LibraryPage() {
             const imgSrc = item.posterLocalUrl || item.thumbLocalUrl;
             const year = item.releaseDate ? item.releaseDate.slice(0, 4) : "";
             return (
-              <article key={item.id} className="group flex flex-col">
+              <motion.article
+                key={item.id}
+                whileHover={{ y: -2 }}
+                transition={SUBTLE_FADE}
+                className="group flex flex-col"
+              >
                 <div
                   onClick={() => navigate(`/metadata/${item.id}`)}
                   className="relative aspect-[3/4] w-full cursor-pointer overflow-hidden rounded-lg border border-border bg-muted transition-colors duration-200 group-hover:border-border-strong"
@@ -439,7 +449,7 @@ export default function LibraryPage() {
                     <p className="truncate text-[11px] text-muted-foreground">{item.studio}</p>
                   )}
                 </div>
-              </article>
+              </motion.article>
             );
           })}
         </div>

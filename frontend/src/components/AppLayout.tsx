@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Activity, Settings, Sparkles } from "lucide-react";
+import { motion } from "motion/react";
 import { Events } from "@wailsio/runtime";
 import { TaskUpdated } from "../../bindings/events";
 import { TaskService } from "../../bindings/magpie/internal/app";
+import { PAGE_TRANSITION, PILL_SPRING } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 interface AppLayoutProps {
@@ -82,11 +84,18 @@ export default function AppLayout({ children }: AppLayoutProps) {
                     className={cn(
                       "relative flex h-full items-center text-[14px] transition-colors cursor-pointer",
                       active
-                        ? "font-medium text-primary after:absolute after:bottom-[-1px] after:left-0 after:right-0 after:h-[2px] after:bg-secondary"
+                        ? "font-medium text-primary"
                         : "text-muted-foreground hover:text-primary",
                     )}
                   >
                     {item.label}
+                    {active && (
+                      <motion.span
+                        layoutId="nav-underline"
+                        transition={PILL_SPRING}
+                        className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-secondary"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -146,7 +155,15 @@ export default function AppLayout({ children }: AppLayoutProps) {
       </header>
 
       <main className="flex-1 px-12 py-12 lg:px-20 lg:py-16">
-        <div className="mx-auto w-full max-w-[1280px]">{children}</div>
+        <motion.div
+          key={path}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={PAGE_TRANSITION}
+          className="mx-auto w-full max-w-[1280px]"
+        >
+          {children}
+        </motion.div>
       </main>
     </div>
   );
