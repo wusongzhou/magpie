@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -42,14 +43,17 @@ type Manager struct {
 	db            *gorm.DB
 	registry      *scraper.Registry
 	resStore      *resource.Store
-	scanner       *library.Scanner
-	organizer     *organize.Organizer
-	getConfig     func() config.Config
-	newHTTPClient HTTPClientFactory
-	emit          EventEmitter
+	scanner    *library.Scanner
+	organizer  *organize.Organizer
+	getConfig  func() config.Config
+	clientPool *scraper.ClientPool
+	breaker    *scraper.SiteBreaker
+	emit       EventEmitter
 
-	queue chan uint
-	wg    sync.WaitGroup
+	taskMu sync.Mutex
+	queue  chan uint
+	stopCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 func NewManager(
@@ -60,17 +64,21 @@ func NewManager(
 	newHTTPClient HTTPClientFactory,
 	emit EventEmitter,
 ) *Manager {
+	var limiter *scraper.HostLimiter
 	if newHTTPClient == nil {
 		newHTTPClient = scraper.NewTLSClient
+		limiter = scraper.NewHostLimiter(scraper.DefaultHostInterval)
 	}
 	return &Manager{
-		db:            db,
-		registry:      registry,
-		resStore:      resStore,
-		getConfig:     getConfig,
-		newHTTPClient: newHTTPClient,
-		emit:          emit,
-		queue:         make(chan uint, 256),
+		db:         db,
+		registry:   registry,
+		resStore:   resStore,
+		getConfig:  getConfig,
+		clientPool: scraper.NewClientPool(newHTTPClient, limiter),
+		breaker:    scraper.NewSiteBreaker(scraper.DefaultBreakerFailures, scraper.DefaultBreakerCooldown),
+		emit:       emit,
+		queue:      make(chan uint, 256),
+		stopCh:     make(chan struct{}),
 	}
 }
 
@@ -109,6 +117,10 @@ func (m *Manager) Start(ctx context.Context) {
 			m.workerLoop(ctx)
 		}()
 	}
+	go func() {
+		<-ctx.Done()
+		close(m.stopCh)
+	}()
 
 	var pending []model.Task
 	if err := m.db.Where("status = ?", StatusPending).Order("id ASC").Find(&pending).Error; err == nil {
@@ -125,9 +137,13 @@ func (m *Manager) Wait() {
 func (m *Manager) push(taskID uint) {
 	select {
 	case m.queue <- taskID:
+	case <-m.stopCh:
 	default:
 		go func() {
-			m.queue <- taskID
+			select {
+			case m.queue <- taskID:
+			case <-m.stopCh:
+			}
 		}()
 	}
 }
@@ -140,6 +156,23 @@ func (m *Manager) EnqueueScrapeForMetadata(metadataID uint, number string, sites
 	normalized := parsing.ExtractNumberFromText(number)
 	if normalized == "" {
 		return nil, fmt.Errorf("番号不能为空")
+	}
+
+	// Coalesce duplicate in-flight scrape tasks for the same number / metadataId.
+	var activeTasks []model.Task
+	if err := m.db.Where("kind = ? AND status IN ?", KindScrape, []string{StatusPending, StatusRunning}).Find(&activeTasks).Error; err == nil {
+		targetFold := parsing.FoldNumber(normalized)
+		for i := range activeTasks {
+			at := activeTasks[i]
+			atMetaID := payloadUint(at.Payload, "metadataId")
+			atNum, _ := at.Payload["number"].(string)
+			if metadataID > 0 && atMetaID == metadataID {
+				return &at, nil
+			}
+			if metadataID == 0 && atMetaID == 0 && parsing.FoldNumber(atNum) == targetFold {
+				return &at, nil
+			}
+		}
 	}
 
 	payload := map[string]any{
@@ -221,17 +254,21 @@ func (m *Manager) workerLoop(ctx context.Context) {
 }
 
 func (m *Manager) updateTask(t *model.Task, status string, progress int, msg string, errMsg string) {
+	m.taskMu.Lock()
 	t.Status = status
 	t.Progress = progress
 	t.Message = msg
 	t.Error = errMsg
-	_ = m.db.Model(&model.Task{}).Where("id = ?", t.ID).Updates(map[string]any{
+	snapshot := *t
+	m.taskMu.Unlock()
+
+	_ = m.db.Model(&model.Task{}).Where("id = ?", snapshot.ID).Updates(map[string]any{
 		"status":   status,
 		"progress": progress,
 		"message":  msg,
 		"error":    errMsg,
 	}).Error
-	m.emitEvent("task:updated", *t)
+	m.emitEvent("task:updated", snapshot)
 }
 
 func (m *Manager) executeTask(ctx context.Context, taskID uint) {
@@ -415,7 +452,9 @@ func (m *Manager) runOrganize(ctx context.Context, t *model.Task) {
 		msClient := mediaserver.NewClient(cfg.MediaServer)
 		if msClient.Enabled() {
 			go func() {
-				_ = msClient.RefreshLibrary(context.Background())
+				refreshCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_ = msClient.RefreshLibrary(refreshCtx)
 			}()
 		}
 	}
@@ -492,7 +531,7 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 	m.updateTask(t, StatusRunning, 5, fmt.Sprintf("开始刮削 %s (%s · %d 个站点)", number, contentType, len(targetSites)), "")
 	applog.Info("scrape", "开始刮削 %s (类型=%s, 站点=%d)", number, contentType, len(targetSites))
 
-	client, err := m.newHTTPClient(cfg.Network.ProxyURL, cfg.Network.TimeoutSeconds)
+	client, err := m.clientPool.Get(cfg.Network.ProxyURL, cfg.Network.TimeoutSeconds)
 	if err != nil {
 		m.updateTask(t, StatusFailed, 100, "初始化网络客户端失败", err.Error())
 		return
@@ -517,89 +556,126 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		errText string
 	}
 
-	results := make([]siteResult, len(targetSites))
-	const maxSiteConcurrency = 4
-	sem := make(chan struct{}, maxSiteConcurrency)
-	var siteWG sync.WaitGroup
-	var completed int
+	const waveSize = 4
+	siteTimeoutSec := cfg.Network.TimeoutSeconds * 2
+	if siteTimeoutSec < 20 {
+		siteTimeoutSec = 20
+	}
+	if siteTimeoutSec > 45 {
+		siteTimeoutSec = 45
+	}
+	siteTimeout := time.Duration(siteTimeoutSec) * time.Second
+
+	var siteErrors []string
+	hitCount := 0
+	completed := 0
 	var progressMu sync.Mutex
 
-	for i, site := range targetSites {
-		siteName := site.Name()
-		if !forceRefetch {
-			if cached, ok := rawBySite[siteName]; ok && cached != nil {
-				results[i] = siteResult{site: site, rm: cached, cached: true}
+	for waveStart := 0; waveStart < len(targetSites); waveStart += waveSize {
+		if ctx.Err() != nil {
+			m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
+			return
+		}
+		waveEnd := waveStart + waveSize
+		if waveEnd > len(targetSites) {
+			waveEnd = len(targetSites)
+		}
+		wave := targetSites[waveStart:waveEnd]
+		results := make([]siteResult, len(wave))
+		var waveWG sync.WaitGroup
+
+		for i, site := range wave {
+			siteName := site.Name()
+			if !forceRefetch {
+				if cached, ok := rawBySite[siteName]; ok && cached != nil {
+					results[i] = siteResult{site: site, rm: cached, cached: true}
+					progressMu.Lock()
+					completed++
+					progressMu.Unlock()
+					continue
+				}
+			}
+			if ok, rem := m.breaker.Allow(siteName); !ok {
+				msg := fmt.Sprintf("熔断冷却中 (%ds)", int(rem.Seconds())+1)
+				results[i] = siteResult{site: site, errText: fmt.Sprintf("%s: %s", siteName, msg)}
+				applog.Warn("scrape", "[%s] %s 跳过: %s", siteName, number, msg)
 				progressMu.Lock()
 				completed++
 				progressMu.Unlock()
 				continue
 			}
+
+			waveWG.Add(1)
+			go func(idx int, st scraper.Site) {
+				defer waveWG.Done()
+				if ctx.Err() != nil {
+					return
+				}
+
+				stName := st.Name()
+				opts := scraper.FetchOptions{
+					ProxyURL:       cfg.Network.ProxyURL,
+					TimeoutSeconds: cfg.Network.TimeoutSeconds,
+					BaseURL:        cfg.Scraping.SiteMirrors[stName],
+					Cookie:         cfg.Scraping.SiteCookies[stName],
+					APIToken:       cfg.Scraping.SiteTokens[stName],
+					ContentType:    contentType,
+				}
+
+				siteCtx, cancelSite := context.WithTimeout(ctx, siteTimeout)
+				defer cancelSite()
+
+				rm, fetchErr := st.Fetch(siteCtx, client, number, opts)
+				if fetchErr != nil {
+					results[idx] = siteResult{site: st, errText: fmt.Sprintf("%s: %v", stName, fetchErr)}
+					if m.breaker.RecordFailure(stName, fetchErr) {
+						applog.Warn("scrape", "[%s] 连续异常，已触发短暂熔断冷却", stName)
+					}
+					applog.Warn("scrape", "[%s] %s 跳过: %v", stName, number, fetchErr)
+				} else if rm != nil {
+					m.breaker.RecordSuccess(stName)
+					results[idx] = siteResult{site: st, rm: rm}
+					applog.Info("scrape", "[%s] %s 命中: %s", stName, number, rm.Title)
+				}
+
+				progressMu.Lock()
+				completed++
+				done := completed
+				progressMu.Unlock()
+				progress := 10 + (done * 60 / len(targetSites))
+				m.updateTask(t, StatusRunning, progress, fmt.Sprintf("刮削 %s (%d/%d 个站点完成)...", number, done, len(targetSites)), "")
+			}(i, site)
+		}
+		waveWG.Wait()
+
+		if ctx.Err() != nil {
+			m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
+			return
 		}
 
-		siteWG.Add(1)
-		go func(idx int, st scraper.Site) {
-			defer siteWG.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
+		for _, r := range results {
+			if r.site == nil {
+				continue
 			}
-			if ctx.Err() != nil {
-				return
+			if r.errText != "" {
+				siteErrors = append(siteErrors, r.errText)
+				continue
 			}
-
-			stName := st.Name()
-			opts := scraper.FetchOptions{
-				ProxyURL:       cfg.Network.ProxyURL,
-				TimeoutSeconds: cfg.Network.TimeoutSeconds,
-				BaseURL:        cfg.Scraping.SiteMirrors[stName],
-				Cookie:         cfg.Scraping.SiteCookies[stName],
-				APIToken:       cfg.Scraping.SiteTokens[stName],
-				ContentType:    contentType,
+			if r.rm != nil {
+				hitCount++
+				rawBySite[r.site.Name()] = r.rm
+				if !r.cached {
+					newFetched[r.site.Name()] = r.rm
+				}
+				m.recordSiteReferers(r.site, r.rm, cfg, urlReferer)
 			}
-
-			rm, fetchErr := st.Fetch(ctx, client, number, opts)
-			if fetchErr != nil {
-				results[idx] = siteResult{site: st, errText: fmt.Sprintf("%s: %v", stName, fetchErr)}
-				applog.Warn("scrape", "[%s] %s 跳过: %v", stName, number, fetchErr)
-			} else if rm != nil {
-				results[idx] = siteResult{site: st, rm: rm}
-				applog.Info("scrape", "[%s] %s 命中: %s", stName, number, rm.Title)
-			}
-
-			progressMu.Lock()
-			completed++
-			done := completed
-			progressMu.Unlock()
-			progress := 10 + (done * 60 / len(targetSites))
-			m.updateTask(t, StatusRunning, progress, fmt.Sprintf("刮削 %s (%d/%d 个站点完成)...", number, done, len(targetSites)), "")
-		}(i, site)
-	}
-	siteWG.Wait()
-
-	if ctx.Err() != nil {
-		m.updateTask(t, StatusCancelled, 100, "任务已取消", ctx.Err().Error())
-		return
-	}
-
-	var siteErrors []string
-	hitCount := 0
-	for _, r := range results {
-		if r.site == nil {
-			continue
 		}
-		if r.errText != "" {
-			siteErrors = append(siteErrors, r.errText)
-			continue
-		}
-		if r.rm != nil {
-			hitCount++
-			rawBySite[r.site.Name()] = r.rm
-			if !r.cached {
-				newFetched[r.site.Name()] = r.rm
-			}
-			m.recordSiteReferers(r.site, r.rm, cfg, urlReferer)
+
+		// Short-circuit remaining lower-priority fallback waves once core fields are satisfied.
+		if len(requestedSites) == 0 && !forceRefetch && waveEnd < len(targetSites) && hasCoreFieldsSatisfied(rawBySite) {
+			skipped := len(targetSites) - waveEnd
+			applog.Info("scrape", "%s 核心字段已齐备，跳过剩余 %d 个低优兜底站点", number, skipped)
+			break
 		}
 	}
 
@@ -633,7 +709,7 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 	}
 	aggregate.ApplyAuto(&meta, agg, newFetched)
 	if len(meta.Actors) > 0 {
-		if synced, syncErr := actor.SyncFromNames(m.db, meta.Actors); syncErr == nil {
+		if synced, syncErr := actor.SyncFromNames(m.db, meta.Actors, meta.ActorGenders); syncErr == nil {
 			meta.Actors = synced
 		}
 	}
@@ -669,6 +745,31 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 	m.updateTask(t, StatusSucceeded, 100, msg, "")
 	applog.Info("scrape", "%s", msg)
 	m.emitEvent("metadata:updated", meta.ID)
+}
+
+func hasCoreFieldsSatisfied(rawBySite map[string]*scraper.RawMetadata) bool {
+	var hasTitle, hasImage, hasActors, hasDate, hasStudio bool
+	for _, rm := range rawBySite {
+		if rm == nil {
+			continue
+		}
+		if strings.TrimSpace(rm.Title) != "" {
+			hasTitle = true
+		}
+		if len(rm.ThumbURLs) > 0 || len(rm.PosterURLs) > 0 {
+			hasImage = true
+		}
+		if len(rm.Actors) > 0 {
+			hasActors = true
+		}
+		if strings.TrimSpace(rm.ReleaseDate) != "" {
+			hasDate = true
+		}
+		if strings.TrimSpace(rm.Studio) != "" {
+			hasStudio = true
+		}
+	}
+	return hasTitle && hasImage && hasActors && hasDate && hasStudio
 }
 
 func (m *Manager) recordSiteReferers(site scraper.Site, rm *scraper.RawMetadata, cfg config.Config, out map[string]string) {
@@ -708,26 +809,69 @@ func (m *Manager) downloadConfiguredResources(
 		want[strings.ToLower(strings.TrimSpace(k))] = true
 	}
 
-	downloadFirst := func(urls []string) {
+	downloadFirst := func(urls []string) *model.Resource {
 		for _, u := range urls {
-			if _, err := m.resStore.Download(ctx, client, u, urlReferer[u]); err == nil {
-				return
+			if u == "" || strings.HasPrefix(u, "derived://") {
+				continue
+			}
+			if res, err := m.resStore.Download(ctx, client, u, urlReferer[u]); err == nil {
+				return res
 			}
 		}
+		return nil
 	}
 
-	if want["poster"] {
-		downloadFirst(meta.PosterURLs)
+	if want["poster"] || want["thumb"] {
+		var coverWG sync.WaitGroup
+		if want["poster"] {
+			coverWG.Add(1)
+			go func() {
+				defer coverWG.Done()
+				downloadFirst(meta.PosterURLs)
+			}()
+		}
+		if want["thumb"] {
+			coverWG.Add(1)
+			go func() {
+				defer coverWG.Done()
+				downloadFirst(meta.ThumbURLs)
+			}()
+		}
+		coverWG.Wait()
 	}
-	if want["thumb"] {
-		downloadFirst(meta.ThumbURLs)
+
+	// Derive a sharper vertical poster from the high-res cover when the
+	// candidate poster is missing or noticeably lower resolution.
+	if derivedURL, err := m.resStore.CropPosterURLFromCache(meta); err == nil && derivedURL != "" {
+		alreadyFirst := len(meta.PosterURLs) > 0 && meta.PosterURLs[0] == derivedURL
+		resource.ApplyDerivedPoster(meta, derivedURL)
+		if !alreadyFirst {
+			applog.Info("scrape", "%s 已从高清封面自动裁切竖版海报", meta.Number)
+		}
 	}
 	if want["extrafanart"] {
+		const maxStillConcurrency = 4
+		sem := make(chan struct{}, maxStillConcurrency)
+		var stillWG sync.WaitGroup
 		for _, stills := range meta.Extrafanart {
 			for _, u := range stills {
-				_, _ = m.resStore.Download(ctx, client, u, urlReferer[u])
+				if ctx.Err() != nil {
+					break
+				}
+				stillWG.Add(1)
+				go func(imgURL string) {
+					defer stillWG.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						return
+					}
+					_, _ = m.resStore.Download(ctx, client, imgURL, urlReferer[imgURL])
+				}(u)
 			}
 			break
 		}
+		stillWG.Wait()
 	}
 }

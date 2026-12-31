@@ -280,7 +280,7 @@ export default function AssistantPage() {
             <span
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                status?.connected ? "bg-emerald-600" : "bg-muted-foreground/40",
+                status?.connected ? "bg-secondary" : "bg-muted-foreground/40",
               )}
             />
             <span>{activePresetName}</span>

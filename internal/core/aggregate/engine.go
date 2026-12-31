@@ -57,6 +57,7 @@ type Result struct {
 	Series        string
 	Director      string
 	Actors        []string
+	ActorGenders  map[string]string
 	Tags          []string
 	PosterURLs    []string
 	ThumbURLs     []string
@@ -137,6 +138,7 @@ func Aggregate(
 	res := &Result{
 		Number:       number,
 		Actors:       []string{},
+		ActorGenders: map[string]string{},
 		Tags:         []string{},
 		PosterURLs:   []string{},
 		ThumbURLs:    []string{},
@@ -188,14 +190,25 @@ func Aggregate(
 			continue
 		}
 		names := make([]string, 0, len(rawActors))
+		seenActor := make(map[string]struct{}, len(rawActors))
+		genders := make(map[string]string, len(rawActors))
 		for _, a := range rawActors {
-			if n := strings.TrimSpace(a.Name); n != "" {
-				names = append(names, n)
+			n := strings.TrimSpace(a.Name)
+			if n == "" {
+				continue
+			}
+			if _, dup := seenActor[n]; dup {
+				continue
+			}
+			seenActor[n] = struct{}{}
+			names = append(names, n)
+			if g := strings.ToLower(strings.TrimSpace(a.Gender)); g != "" && g != "unknown" {
+				genders[n] = g
 			}
 		}
-		names = dedupStrings(names)
 		if len(names) > 0 {
 			res.Actors = names
+			res.ActorGenders = genders
 			res.FieldSources[FieldActors] = site
 			break
 		}
@@ -314,6 +327,9 @@ func ApplyAuto(target *model.Metadata, agg *Result, rawBySite map[string]*scrape
 	}
 	if !isLocked(FieldActors) {
 		target.Actors = agg.Actors
+		if len(agg.ActorGenders) > 0 {
+			target.ActorGenders = agg.ActorGenders
+		}
 		setSource(FieldActors)
 	}
 	if !isLocked(FieldTags) {

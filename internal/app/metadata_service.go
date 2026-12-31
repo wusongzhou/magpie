@@ -653,7 +653,7 @@ func (s *MetadataService) UpdateFields(id uint, req UpdateMetadataRequest) (*Met
 		touched = append(touched, aggregate.FieldDirector)
 	}
 	if req.Actors != nil {
-		synced, err := actor.SyncFromNames(s.db, *req.Actors)
+		synced, err := actor.SyncFromNames(s.db, *req.Actors, row.ActorGenders)
 		if err == nil {
 			row.Actors = synced
 		} else {

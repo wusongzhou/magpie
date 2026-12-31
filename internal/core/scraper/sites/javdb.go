@@ -173,6 +173,12 @@ func (s *JavDBSite) parseDetail(doc *goquery.Document, pageURL string) (*scraper
 			})
 		case strings.Contains(label, "演員"):
 			valSpan.Find("a").Each(func(_ int, a *goquery.Selection) {
+				// JavDB renders cast aliases (別名) as separate links carrying the
+				// "symbol-name" class; skip them so an actress's alias is not
+				// recorded as another performer.
+				if a.HasClass("symbol-name") {
+					return
+				}
 				name := scraper.CleanText(a.Text())
 				if name == "" {
 					return

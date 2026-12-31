@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Plus, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { TaskUpdated } from "../../bindings/events";
@@ -33,9 +34,9 @@ import { cn } from "../lib/utils";
 function statusDotClass(status: string) {
   switch (status) {
     case "succeeded":
-      return "bg-emerald-600";
+      return "bg-secondary";
     case "running":
-      return "bg-accent animate-pulse";
+      return "bg-primary animate-pulse";
     case "failed":
       return "bg-destructive";
     default:
@@ -57,6 +58,7 @@ const CRON_PRESETS = [
 ];
 
 export default function TasksPage() {
+  const navigate = useNavigate();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -184,6 +186,10 @@ export default function TasksPage() {
           </div>
         </div>
         <div className="flex items-center gap-2.5">
+          <Button variant="secondary" size="sm" onClick={() => navigate("/logs")}>
+            <ScrollText className="h-3.5 w-3.5" />
+            运行日志
+          </Button>
           <Button variant="outline" size="sm" onClick={() => void handleClearCompleted()}>
             清理已完成
           </Button>
@@ -366,9 +372,11 @@ export default function TasksPage() {
                 value={schedKind}
                 onChange={(e) => setSchedKind(e.target.value)}
               >
-                <option value="feed_fetch_all">拉取全部 RSS 订阅</option>
-                <option value="library_scan_all">扫描全部媒体库</option>
-                <option value="cleanup_resources">清理未引用图片缓存</option>
+                {Object.entries(KIND_LABELS).map(([kind, label]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
               </NativeSelect>
             </div>
             <div>

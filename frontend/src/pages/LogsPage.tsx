@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Copy, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
@@ -30,6 +31,7 @@ const MODULES = [
 ];
 
 export default function LogsPage() {
+  const navigate = useNavigate();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [level, setLevel] = useState("");
   const [moduleName, setModuleName] = useState("");
@@ -108,10 +110,22 @@ export default function LogsPage() {
     <div className="flex h-[calc(100vh-10rem)] flex-col">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="flex items-baseline gap-4">
+        <div className="flex items-baseline gap-5">
           <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
             日志
           </h1>
+          <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => navigate("/settings")}
+              className="rounded-full px-3 py-1 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+            >
+              偏好设置
+            </button>
+            <span className="rounded-full bg-card px-3 py-1 font-medium text-foreground shadow-2xs">
+              运行日志
+            </span>
+          </div>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {filtered.length} / {entries.length}
           </span>

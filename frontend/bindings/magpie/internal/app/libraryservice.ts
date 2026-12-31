@@ -44,6 +44,20 @@ export function ListMediaFiles(req: $models.MediaFileListRequest): $CancellableP
     return $Call.ByID(88049567, req);
 }
 
+/**
+ * OpenMediaFile opens a linked/indexed local video with the OS default player.
+ */
+export function OpenMediaFile(fileID: number): $CancellablePromise<void> {
+    return $Call.ByID(1010071582, fileID);
+}
+
+/**
+ * OpenMediaFolder opens the containing directory (selecting the file on Windows/macOS).
+ */
+export function OpenMediaFolder(fileID: number): $CancellablePromise<void> {
+    return $Call.ByID(3718059404, fileID);
+}
+
 export function OrganizeFiles(fileIDs: number[] | null): $CancellablePromise<$models.TaskItem | null> {
     return $Call.ByID(1337412864, fileIDs);
 }

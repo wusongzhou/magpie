@@ -40,7 +40,7 @@ export function ConnectivitySection({
             </Button>
           </div>
           {results.length > 0 && (
-            <span className="font-mono text-xs text-muted-foreground">
+            <span className="rounded-full bg-secondary-soft px-2.5 py-0.5 font-mono text-xs text-secondary">
               可达 {results.filter((r) => r.ok).length} / {results.length}
             </span>
           )}
@@ -54,13 +54,13 @@ export function ConnectivitySection({
                 type="button"
                 title={`${res.url}（点击重测）`}
                 onClick={() => onRetestOne(res.site)}
-                className="flex items-center justify-between gap-3 border-b border-border/50 py-2 text-left transition-colors hover:bg-muted/30 cursor-pointer"
+                className="flex items-center justify-between gap-3 border-b border-border/50 py-2 text-left transition-colors hover:bg-surface/60 cursor-pointer"
               >
                 <span className="flex items-center gap-2 truncate text-xs text-foreground">
                   <span
                     className={cn(
                       "h-1.5 w-1.5 shrink-0 rounded-full",
-                      res.ok ? "bg-emerald-600" : "bg-destructive",
+                      res.ok ? "bg-secondary" : "bg-destructive",
                     )}
                   />
                   <span className="truncate">{res.displayName}</span>

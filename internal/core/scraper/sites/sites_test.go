@@ -151,7 +151,7 @@ const javDBDetailHTML = `
   <div class="panel-block"><strong>系列:</strong><span class="value"><a href="/s/1">Series DB</a></span></div>
   <div class="panel-block"><strong>評分:</strong><span class="value"><span class="score-stars">★★★★</span> 4.25分, 由120人評價</span></div>
   <div class="panel-block"><strong>類別:</strong><span class="value"><a href="/t/1">單體作品</a><a href="/t/2">高清</a></span></div>
-  <div class="panel-block"><strong>演員:</strong><span class="value"><a class="actor-female" href="/a/1">女优甲</a><a href="/a/2">男优乙</a></span></div>
+  <div class="panel-block"><strong>演員:</strong><span class="value"><a class="actor-female" href="/a/1">女优甲</a><a class="symbol-name" href="/a/1">女优甲別名</a><a href="/a/2">男优乙</a></span></div>
 </nav>
 <div class="tile-images preview-images">
   <a class="tile-item" href="https://c0.jdbstatic.com/samples/1.jpg"></a>

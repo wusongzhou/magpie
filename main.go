@@ -76,6 +76,16 @@ func resolveDataDir() string {
 	return filepath.Join(".", "data")
 }
 
+// nativeWindowTheme keeps the Windows title bar on the app's paper palette
+// (frontend/src/index.css) instead of the system accent colour.
+func nativeWindowTheme() *application.WindowTheme {
+	return &application.WindowTheme{
+		TitleBarColour:  application.NewRGBPtr(0xf5, 0xf2, 0xeb),
+		TitleTextColour: application.NewRGBPtr(0x19, 0x18, 0x17),
+		BorderColour:    application.NewRGBPtr(0xe2, 0xdd, 0xd0),
+	}
+}
+
 func main() {
 	dataDir := resolveDataDir()
 	absDataDir, err := filepath.Abs(dataDir)
@@ -111,6 +121,8 @@ func main() {
 	settingsSvc := app.NewSettingsService(cfg, cfgPath)
 	systemSvc := app.NewSystemService(gormDB, resStore, absDataDir, dbPath)
 	metadataSvc := app.NewMetadataService(gormDB, resStore)
+	// Derive cropped posters for previously cached covers asynchronously on startup.
+	go metadataSvc.BackfillCroppedPosters()
 	actorSvc := app.NewActorService(gormDB, resStore)
 	taskSvc := app.NewTaskService(gormDB)
 
@@ -121,7 +133,7 @@ func main() {
 		registry,
 		resStore,
 		settingsSvc.GetConfig,
-		scraper.NewTLSClient,
+		nil,
 		nil,
 	)
 	scanner := library.NewScanner(gormDB, taskMgr.EnqueueScrape, taskMgr.EnqueueOrganize, nil)
@@ -207,6 +219,9 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: resource.NewAssetHandler(application.AssetFileServerFS(assets), resStore),
 		},
+		Windows: application.WindowsOptions{
+			AdditionalBrowserArgs: []string{"--no-sandbox", "--enable-logging", "--log-file=" + filepath.Join(absDataDir, "chromium_debug.log"), "--log-level=0"},
+		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
@@ -261,6 +276,13 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		URL:       "/",
+		Windows: application.WindowsWindow{
+			Theme: application.Light,
+			CustomTheme: application.ThemeSettings{
+				LightModeActive:   nativeWindowTheme(),
+				LightModeInactive: nativeWindowTheme(),
+			},
+		},
 	})
 
 	app.SetLibraryDirectoryPicker(librarySvc, func() (string, error) {

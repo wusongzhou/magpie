@@ -17,7 +17,6 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
 
   useEffect(() => {
-    document.documentElement.classList.remove("dark");
     void (async () => {
       try {
         const info = await SystemService.GetAppInfo();

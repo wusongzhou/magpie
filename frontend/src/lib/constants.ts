@@ -1,4 +1,4 @@
-export interface ContentTypeOption {
+interface ContentTypeOption {
   key: string;
   label: string;
 }
@@ -13,9 +13,11 @@ export const CONTENT_TYPES: readonly ContentTypeOption[] = [
   { key: "hentai", label: "里番" },
 ];
 
-export function contentTypeLabel(key: string): string {
-  return CONTENT_TYPES.find((c) => c.key === key)?.label ?? key;
-}
+export const RESOURCE_OPTIONS = [
+  { value: "poster", label: "海报" },
+  { value: "thumb", label: "封面与背景图" },
+  { value: "extrafanart", label: "剧照" },
+];
 
 export function toStringRecord(
   m?: { [_: string]: string | undefined } | null,

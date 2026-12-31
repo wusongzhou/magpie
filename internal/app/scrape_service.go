@@ -158,6 +158,16 @@ func (s *ScrapeService) TestSites(req SiteCheckRequest) ([]SiteCheckResult, erro
 		return []SiteCheckResult{}, nil
 	}
 
+	timeoutSec := cfg.Network.TimeoutSeconds
+	if timeoutSec <= 0 || timeoutSec > 15 {
+		timeoutSec = 15
+	}
+	factory := s.httpFactory
+	if factory == nil {
+		factory = scraper.NewTLSClient
+	}
+	sharedClient, clientErr := factory(cfg.Network.ProxyURL, timeoutSec)
+
 	results := make([]SiteCheckResult, len(targetSites))
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
@@ -167,7 +177,7 @@ func (s *ScrapeService) TestSites(req SiteCheckRequest) ([]SiteCheckResult, erro
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[idx] = s.testSingleSite(st, cfg)
+			results[idx] = s.testSingleSiteWithClient(st, cfg, sharedClient, clientErr, timeoutSec)
 		}(i, site)
 	}
 	wg.Wait()
@@ -175,6 +185,25 @@ func (s *ScrapeService) TestSites(req SiteCheckRequest) ([]SiteCheckResult, erro
 }
 
 func (s *ScrapeService) testSingleSite(site scraper.Site, cfg config.Config) SiteCheckResult {
+	timeoutSec := cfg.Network.TimeoutSeconds
+	if timeoutSec <= 0 || timeoutSec > 15 {
+		timeoutSec = 15
+	}
+	factory := s.httpFactory
+	if factory == nil {
+		factory = scraper.NewTLSClient
+	}
+	client, err := factory(cfg.Network.ProxyURL, timeoutSec)
+	return s.testSingleSiteWithClient(site, cfg, client, err, timeoutSec)
+}
+
+func (s *ScrapeService) testSingleSiteWithClient(
+	site scraper.Site,
+	cfg config.Config,
+	client scraper.HTTPClient,
+	clientErr error,
+	timeoutSec int,
+) SiteCheckResult {
 	name := site.Name()
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.Scraping.SiteMirrors[name]), "/")
 	if baseURL == "" {
@@ -205,18 +234,13 @@ func (s *ScrapeService) testSingleSite(site scraper.Site, cfg config.Config) Sit
 		}
 	}
 
-	timeoutSec := cfg.Network.TimeoutSeconds
-	if timeoutSec <= 0 || timeoutSec > 15 {
-		timeoutSec = 15
-	}
-	factory := s.httpFactory
-	if factory == nil {
-		factory = scraper.NewTLSClient
-	}
-	client, err := factory(cfg.Network.ProxyURL, timeoutSec)
-	if err != nil {
+	if clientErr != nil || client == nil {
 		res.OK = false
-		res.Message = err.Error()
+		if clientErr != nil {
+			res.Message = clientErr.Error()
+		} else {
+			res.Message = "HTTP 客户端初始化失败"
+		}
 		return res
 	}
 

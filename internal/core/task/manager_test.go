@@ -156,3 +156,28 @@ func TestManagerScrapeEndToEnd(t *testing.T) {
 		t.Fatalf("expected poster and thumb downloaded into resources, got %d", resCount)
 	}
 }
+
+func TestEnqueueScrapeInFlightDedup(t *testing.T) {
+	tmpDir := t.TempDir()
+	gormDB, err := db.Open(filepath.Join(tmpDir, "dedup.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close(gormDB) })
+
+	mgr := NewManager(gormDB, scraper.NewRegistry(sites.All()...), nil, func() config.Config {
+		return config.DefaultConfig()
+	}, nil, nil)
+
+	t1, err := mgr.EnqueueScrape("SSIS-001", nil, false)
+	if err != nil {
+		t.Fatalf("first enqueue: %v", err)
+	}
+	t2, err := mgr.EnqueueScrape("ssis-001", nil, false)
+	if err != nil {
+		t.Fatalf("second enqueue: %v", err)
+	}
+	if t1.ID != t2.ID {
+		t.Fatalf("expected in-flight duplicate scrape to coalesce to task #%d, got #%d", t1.ID, t2.ID)
+	}
+}

@@ -348,13 +348,13 @@ export default function LibraryPage() {
                     </div>
                   )}
 
-                  {/* Subtle local file indicator dot */}
+                  {/* Subtle local file indicator badge (Secondary Sage) */}
                   {item.mediaFileCount > 0 && (
                     <span
                       title={`${item.mediaFileCount} 个本地视频`}
-                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-background/88 px-2 py-0.5 font-mono text-[10px] text-foreground backdrop-blur-sm"
+                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full border border-secondary/25 bg-secondary-soft/95 px-2 py-0.5 font-mono text-[10px] font-medium text-secondary backdrop-blur-sm"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
                       {item.mediaFileCount}
                     </span>
                   )}

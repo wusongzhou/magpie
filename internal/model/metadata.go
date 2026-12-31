@@ -17,6 +17,7 @@ type Metadata struct {
 	Series        string                    `gorm:"type:text;not null;default:''" json:"series"`
 	Director      string                    `gorm:"type:text;not null;default:''" json:"director"`
 	Actors        []string                  `gorm:"serializer:json" json:"actors"`
+	ActorGenders  map[string]string         `gorm:"serializer:json" json:"actorGenders"`
 	Tags          []string                  `gorm:"serializer:json" json:"tags"`
 	PosterURLs    []string                  `gorm:"serializer:json" json:"posterUrls"`
 	ThumbURLs     []string                  `gorm:"serializer:json" json:"thumbUrls"`

@@ -499,7 +499,7 @@ func (s *Server) callTool(name string, args map[string]any) (string, bool) {
 		}
 		if _, exists := args["actors"]; exists {
 			row.Actors = strSliceArg(args, "actors")
-			if synced, syncErr := actor.SyncFromNames(s.backend.DB, row.Actors); syncErr == nil {
+			if synced, syncErr := actor.SyncFromNames(s.backend.DB, row.Actors, row.ActorGenders); syncErr == nil {
 				row.Actors = synced
 			}
 			locked["actors"] = true

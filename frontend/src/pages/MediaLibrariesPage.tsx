@@ -33,6 +33,7 @@ import {
 } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { cn } from "../lib/utils";
+import { RESOURCE_OPTIONS } from "../lib/constants";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "—";
@@ -46,11 +47,11 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-const COPY_RESOURCE_OPTIONS = [
-  { value: "poster", label: "海报" },
-  { value: "thumb", label: "封面与背景图" },
-  { value: "extrafanart", label: "剧照" },
-];
+const FILE_STATUS_LABELS: Record<string, string> = {
+  pending: "待关联",
+  linked: "已关联",
+  organized: "已整理",
+};
 
 interface LibraryFormState {
   name: string;
@@ -317,6 +318,22 @@ export default function MediaLibrariesPage() {
     }
   };
 
+  const handleOpenMedia = async (file: MediaFileItem) => {
+    try {
+      await LibraryService.OpenMediaFile(file.id);
+    } catch (err) {
+      toast.error(`打开视频失败: ${String(err)}`);
+    }
+  };
+
+  const handleRevealMedia = async (file: MediaFileItem) => {
+    try {
+      await LibraryService.OpenMediaFolder(file.id);
+    } catch (err) {
+      toast.error(`打开目录失败: ${String(err)}`);
+    }
+  };
+
   const handleOrganize = async (ids: number[]) => {
     if (ids.length === 0) return;
     try {
@@ -451,9 +468,11 @@ export default function MediaLibrariesPage() {
                   className="w-28"
                 >
                   <option value="">全部状态</option>
-                  <option value="pending">待关联</option>
-                  <option value="linked">已关联</option>
-                  <option value="organized">已整理</option>
+                  {Object.entries(FILE_STATUS_LABELS).map(([status, label]) => (
+                    <option key={status} value={status}>
+                      {label}
+                    </option>
+                  ))}
                 </NativeSelect>
 
                 <div className="relative w-56">
@@ -549,14 +568,26 @@ export default function MediaLibrariesPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {file.status === "organized"
-                            ? "已整理"
-                            : file.status === "linked"
-                              ? "已关联"
-                              : "待关联"}
+                          {FILE_STATUS_LABELS[file.status] ?? FILE_STATUS_LABELS.pending}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center gap-3 text-xs">
+                            <button
+                              type="button"
+                              title={file.path}
+                              onClick={() => void handleOpenMedia(file)}
+                              className="text-foreground hover:text-accent cursor-pointer"
+                            >
+                              播放
+                            </button>
+                            <button
+                              type="button"
+                              title="打开所在目录并选中文件"
+                              onClick={() => void handleRevealMedia(file)}
+                              className="text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                              目录
+                            </button>
                             <button
                               type="button"
                               onClick={() => openBindModal(file)}
@@ -676,7 +707,7 @@ export default function MediaLibrariesPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {COPY_RESOURCE_OPTIONS.map((opt) => {
+              {RESOURCE_OPTIONS.map((opt) => {
                 const active = libForm.copyResources.includes(opt.value);
                 return (
                   <button
@@ -792,11 +823,12 @@ export default function MediaLibrariesPage() {
                         key={cand.id}
                         type="button"
                         onClick={() => setBindSelectedMetaId(cand.id)}
-                        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer",
                           active
                             ? "border-accent bg-accent/10 text-foreground"
-                            : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground"
-                        }`}
+                            : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                        )}
                       >
                         <span className="truncate">
                           <span className="font-mono text-accent">#{cand.id}</span> ·{" "}

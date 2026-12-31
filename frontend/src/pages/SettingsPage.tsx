@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
   AcpService,
@@ -18,6 +19,7 @@ import { AcpSection } from "../components/settings/AcpSection";
 import { ConnectivitySection } from "../components/settings/ConnectivitySection";
 import {
   CONTENT_TYPES,
+  RESOURCE_OPTIONS,
   toStringArrayRecord,
   toStringRecord,
 } from "../lib/constants";
@@ -54,13 +56,35 @@ interface SettingsState {
   acpEnv: string;
 }
 
-const DOWNLOAD_OPTIONS = [
-  { value: "poster", label: "海报" },
-  { value: "thumb", label: "封面" },
-  { value: "extrafanart", label: "剧照" },
-];
+const DEFAULT_SETTINGS: SettingsState = {
+  closeToTray: true,
+  proxyUrl: "",
+  timeoutSeconds: 30,
+  siteOrder: ["dmm", "javdb", "javbus", "jav321"],
+  contentRoutes: {},
+  titlePriority: [],
+  posterPriority: [],
+  actorsPriority: [],
+  tagsPriority: [],
+  siteCookies: {},
+  siteTokens: {},
+  siteMirrors: {},
+  downloadResources: ["poster", "thumb"],
+  watermarkEnabled: false,
+  watermarkPosition: "top-left",
+  watermarkScale: 0.08,
+  msType: "",
+  msUrl: "",
+  msApiKey: "",
+  msNotifyOnOrganize: false,
+  acpPreset: "codebuddy",
+  acpCommand: "codebuddy",
+  acpArgs: "--acp",
+  acpEnv: "",
+};
 
 export default function SettingsPage({ appInfo }: SettingsPageProps) {
+  const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [testingMS, setTestingMS] = useState(false);
   const [testingSite, setTestingSite] = useState(false);
@@ -72,32 +96,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   const [acpPresets, setAcpPresets] = useState<ACPPreset[]>([]);
   const [activeRouteType, setActiveRouteType] = useState<string>("censored");
   const [credSite, setCredSite] = useState<string>("javdb");
-  const [state, setState] = useState<SettingsState>({
-    closeToTray: true,
-    proxyUrl: "",
-    timeoutSeconds: 30,
-    siteOrder: ["dmm", "javdb", "javbus", "jav321"],
-    contentRoutes: {},
-    titlePriority: [],
-    posterPriority: [],
-    actorsPriority: [],
-    tagsPriority: [],
-    siteCookies: {},
-    siteTokens: {},
-    siteMirrors: {},
-    downloadResources: ["poster", "thumb"],
-    watermarkEnabled: false,
-    watermarkPosition: "top-left",
-    watermarkScale: 0.08,
-    msType: "",
-    msUrl: "",
-    msApiKey: "",
-    msNotifyOnOrganize: false,
-    acpPreset: "codebuddy",
-    acpCommand: "codebuddy",
-    acpArgs: "--acp",
-    acpEnv: "",
-  });
+  const [state, setState] = useState<SettingsState>(DEFAULT_SETTINGS);
 
   useEffect(() => {
     void (async () => {
@@ -114,7 +113,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           closeToTray: cfg.app.closeToTray,
           proxyUrl: cfg.network.proxyUrl,
           timeoutSeconds: cfg.network.timeoutSeconds,
-          siteOrder: cfg.scraping.siteOrder ?? ["dmm", "javdb", "javbus", "jav321"],
+          siteOrder: cfg.scraping.siteOrder ?? DEFAULT_SETTINGS.siteOrder,
           contentRoutes: toStringArrayRecord(cfg.scraping.contentRoutes),
           titlePriority: fp["title"] ?? [],
           posterPriority: fp["poster"] ?? [],
@@ -125,14 +124,14 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           siteMirrors: toStringRecord(cfg.scraping.siteMirrors),
           downloadResources: cfg.scraping.downloadResources ?? [],
           watermarkEnabled: cfg.watermark?.enabled ?? false,
-          watermarkPosition: cfg.watermark?.position ?? "top-left",
-          watermarkScale: cfg.watermark?.scale ?? 0.08,
+          watermarkPosition: cfg.watermark?.position ?? DEFAULT_SETTINGS.watermarkPosition,
+          watermarkScale: cfg.watermark?.scale ?? DEFAULT_SETTINGS.watermarkScale,
           msType: cfg.mediaServer?.type ?? "",
           msUrl: cfg.mediaServer?.url ?? "",
           msApiKey: cfg.mediaServer?.apiKey ?? "",
           msNotifyOnOrganize: cfg.mediaServer?.notifyOnOrganize ?? false,
-          acpPreset: cfg.acp?.preset ?? "codebuddy",
-          acpCommand: cfg.acp?.command ?? "codebuddy",
+          acpPreset: cfg.acp?.preset ?? DEFAULT_SETTINGS.acpPreset,
+          acpCommand: cfg.acp?.command ?? DEFAULT_SETTINGS.acpCommand,
           acpArgs: (cfg.acp?.args ?? []).join(" "),
           acpEnv: Object.entries(toStringRecord(cfg.acp?.env))
             .map(([k, v]) => `${k}=${v}`)
@@ -194,7 +193,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         },
         network: {
           proxyUrl: state.proxyUrl.trim(),
-          timeoutSeconds: state.timeoutSeconds || 30,
+          timeoutSeconds: state.timeoutSeconds || DEFAULT_SETTINGS.timeoutSeconds,
         },
         scraping: {
           siteOrder: state.siteOrder,
@@ -207,8 +206,8 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         },
         watermark: {
           enabled: state.watermarkEnabled,
-          position: state.watermarkPosition || "top-left",
-          scale: state.watermarkScale || 0.08,
+          position: state.watermarkPosition || DEFAULT_SETTINGS.watermarkPosition,
+          scale: state.watermarkScale || DEFAULT_SETTINGS.watermarkScale,
         },
         mediaServer: {
           type: state.msType,
@@ -217,7 +216,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           notifyOnOrganize: state.msNotifyOnOrganize,
         },
         acp: {
-          preset: state.acpPreset || "codebuddy",
+          preset: state.acpPreset || DEFAULT_SETTINGS.acpPreset,
           command: state.acpCommand.trim(),
           args: state.acpArgs
             .trim()
@@ -371,10 +370,24 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-end justify-between border-b border-border pb-6">
-        <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-          设置
-        </h1>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+        <div className="flex items-baseline gap-6">
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
+            设置
+          </h1>
+          <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
+            <span className="rounded-full bg-card px-3 py-1 font-medium text-foreground shadow-2xs">
+              偏好设置
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate("/logs")}
+              className="rounded-full px-3 py-1 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+            >
+              运行日志
+            </button>
+          </div>
+        </div>
         <Button onClick={() => void handleSave()} disabled={saving}>
           {saving ? "保存中..." : "保存"}
         </Button>
@@ -406,7 +419,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   max={300}
                   value={state.timeoutSeconds}
                   onChange={(e) =>
-                    setState({ ...state, timeoutSeconds: Number(e.target.value) || 30 })
+                    setState({ ...state, timeoutSeconds: Number(e.target.value) || DEFAULT_SETTINGS.timeoutSeconds })
                   }
                   className="font-mono"
                 />
@@ -490,7 +503,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
               <span className="text-sm text-foreground">本地缓存资源</span>
               <div className="flex flex-wrap gap-2">
-                {DOWNLOAD_OPTIONS.map((opt) => {
+                {RESOURCE_OPTIONS.map((opt) => {
                   const active = state.downloadResources.includes(opt.value);
                   return (
                     <button
@@ -548,7 +561,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   step={0.01}
                   value={state.watermarkScale}
                   onChange={(e) =>
-                    setState({ ...state, watermarkScale: Number(e.target.value) || 0.08 })
+                    setState({ ...state, watermarkScale: Number(e.target.value) || DEFAULT_SETTINGS.watermarkScale })
                   }
                   className="font-mono"
                 />

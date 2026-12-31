@@ -6,6 +6,7 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
 
   --color-background: var(--background);
+  --color-surface: var(--surface);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -13,6 +14,9 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary-soft: var(--secondary-soft);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
@@ -21,39 +25,30 @@
 }
 
 :root {
-  --background: #faf9f5;
-  --foreground: #141413;
+  --background: #f5f2eb;
+  --surface: #ece7dc;
+  --foreground: #191817;
   --card: #ffffff;
-  --card-foreground: #141413;
-  --muted: #f2efe7;
-  --muted-foreground: #5e5d59;
-  --subtle-foreground: #87857e;
-  --primary: #141413;
-  --primary-foreground: #faf9f5;
-  --accent: #d97757;
-  --accent-foreground: #ffffff;
-  --accent-soft: rgba(217, 119, 87, 0.12);
-  --border: #e6e2d8;
-  --border-strong: #d4cfc2;
-  --destructive: #c43d30;
-}
+  --card-foreground: #191817;
+  --muted: #ece7dc;
+  --muted-foreground: #625f58;
 
-.dark {
-  --background: #141413;
-  --foreground: #f4f3ee;
-  --card: #1c1b19;
-  --card-foreground: #f4f3ee;
-  --muted: #252420;
-  --muted-foreground: #b0aea6;
-  --subtle-foreground: #7e7c75;
-  --primary: #f4f3ee;
-  --primary-foreground: #141413;
-  --accent: #d97757;
+  /* Primary: Deep Terracotta (actions, active markers, highlights) */
+  --primary: #c85a32;
+  --primary-foreground: #ffffff;
+
+  /* Secondary: Sage Pine (cool editorial complement for statuses & meta badges) */
+  --secondary: #3a6b5c;
+  --secondary-foreground: #ffffff;
+  --secondary-soft: #e9f1ee;
+
+  --accent: #c85a32;
   --accent-foreground: #ffffff;
-  --accent-soft: rgba(217, 119, 87, 0.18);
-  --border: #2e2c27;
-  --border-strong: #3f3c35;
-  --destructive: #e05a4d;
+  --accent-soft: rgba(200, 90, 50, 0.11);
+
+  --border: #e2ddd0;
+  --border-strong: #cfc8b8;
+  --destructive: #c43d30;
 }
 
 @layer base {

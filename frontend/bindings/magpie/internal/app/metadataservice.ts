@@ -10,6 +10,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * BackfillCroppedPosters derives cropped posters from already cached covers for
+ * existing metadata whose local poster is missing or lower-res. Idempotent:
+ * derived assets are reused on subsequent runs. Returns number of updated rows.
+ */
+export function BackfillCroppedPosters(): $CancellablePromise<number> {
+    return $Call.ByID(777698283);
+}
+
+/**
  * CreateStub creates a minimal metadata record keyed by number (case-insensitive unique).
  */
 export function CreateStub($number: string): $CancellablePromise<$models.MetadataItem | null> {
