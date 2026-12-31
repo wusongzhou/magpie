@@ -51,8 +51,15 @@ export interface CreateFeedRequest {
 }
 
 export interface CreateLibraryRequest {
+    "libraryId": number;
     "name": string;
+    "sourceType": string;
+    "endpoint": string;
+    "shareName": string;
+    "username": string;
+    "password": string;
     "rootPath": string;
+    "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;
     "moveMode": string;
@@ -101,7 +108,13 @@ export interface FeedItemDTO {
 export interface LibraryItem {
     "id": number;
     "name": string;
+    "sourceType": string;
+    "endpoint": string;
+    "shareName": string;
+    "username": string;
+    "hasPassword": boolean;
     "rootPath": string;
+    "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;
     "moveMode": string;
@@ -299,6 +312,12 @@ export interface UpdateActorRequest {
 
 export interface UpdateLibraryRequest {
     "name": string;
+    "endpoint": string;
+    "shareName": string;
+    "username": string;
+    "password": string;
+    "rootPath": string;
+    "strmOutputDir": string;
     "automation": string;
     "autoOrganize": boolean;
     "moveMode": string;

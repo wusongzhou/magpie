@@ -61,9 +61,35 @@ const FILE_STATUS_LABELS: Record<string, string> = {
   organized: "已整理",
 };
 
+const SOURCE_LABELS: Record<string, string> = {
+  local: "本地",
+  webdav: "WebDAV",
+  smb: "SMB",
+};
+
+function formatLibraryLocation(lib: LibraryItem): string {
+  const st = lib.sourceType || "local";
+  if (st === "webdav") {
+    const base = lib.endpoint.replace(/\/+$/, "");
+    const sub = lib.rootPath === "/" ? "" : lib.rootPath;
+    return `${base}${sub}`;
+  }
+  if (st === "smb") {
+    const sub = lib.rootPath && lib.rootPath !== "/" ? lib.rootPath.replace(/\//g, "\\") : "";
+    return `\\\\${lib.endpoint}\\${lib.shareName}${sub}`;
+  }
+  return lib.rootPath;
+}
+
 interface LibraryFormState {
   name: string;
+  sourceType: "local" | "webdav" | "smb";
+  endpoint: string;
+  shareName: string;
+  username: string;
+  password: string;
   rootPath: string;
+  strmOutputDir: string;
   automation: string;
   autoOrganize: boolean;
   moveMode: string;
@@ -75,7 +101,13 @@ interface LibraryFormState {
 
 const defaultLibForm: LibraryFormState = {
   name: "",
+  sourceType: "local",
+  endpoint: "",
+  shareName: "",
+  username: "",
+  password: "",
   rootPath: "",
+  strmOutputDir: "",
   automation: "scrape",
   autoOrganize: false,
   moveMode: "move",
@@ -102,6 +134,7 @@ export default function MediaLibrariesPage() {
   const [editingLib, setEditingLib] = useState<LibraryItem | null>(null);
   const [libForm, setLibForm] = useState<LibraryFormState>(defaultLibForm);
   const [submitting, setSubmitting] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
   const [deleteLib, setDeleteLib] = useState<LibraryItem | null>(null);
 
   const [bindTarget, setBindTarget] = useState<MediaFileItem | null>(null);
@@ -178,9 +211,18 @@ export default function MediaLibrariesPage() {
 
   const openEdit = (lib: LibraryItem) => {
     setEditingLib(lib);
+    const st = (
+      lib.sourceType === "webdav" || lib.sourceType === "smb" ? lib.sourceType : "local"
+    ) as "local" | "webdav" | "smb";
     setLibForm({
       name: lib.name,
+      sourceType: st,
+      endpoint: lib.endpoint || "",
+      shareName: lib.shareName || "",
+      username: lib.username || "",
+      password: "",
       rootPath: lib.rootPath,
+      strmOutputDir: lib.strmOutputDir || "",
       automation: lib.automation,
       autoOrganize: lib.autoOrganize,
       moveMode: lib.moveMode,
@@ -190,6 +232,35 @@ export default function MediaLibrariesPage() {
       minFileSizeMB: Math.round((lib.minFileSize || 0) / (1024 * 1024)),
     });
     setFormOpen(true);
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    try {
+      const msg = await LibraryService.TestLibraryConnection({
+        libraryId: editingLib?.id ?? 0,
+        name: libForm.name,
+        sourceType: libForm.sourceType,
+        endpoint: libForm.endpoint,
+        shareName: libForm.shareName,
+        username: libForm.username,
+        password: libForm.password,
+        rootPath: libForm.rootPath,
+        strmOutputDir: libForm.strmOutputDir,
+        automation: libForm.automation,
+        autoOrganize: libForm.autoOrganize,
+        moveMode: libForm.moveMode,
+        videoTemplate: libForm.videoTemplate,
+        writeNfo: libForm.writeNfo,
+        copyResources: libForm.copyResources,
+        minFileSize: 0,
+      });
+      toast.success(msg || "连接成功");
+    } catch (err) {
+      toast.error(`连接失败: ${String(err)}`);
+    } finally {
+      setTestingConn(false);
+    }
   };
 
   const toggleCopyResource = (val: string) => {
@@ -202,9 +273,19 @@ export default function MediaLibrariesPage() {
   };
 
   const handleSubmitLib = async () => {
-    if (!editingLib && !libForm.rootPath.trim()) {
-      toast.warning("请输入目录路径");
-      return;
+    if (!editingLib) {
+      if (libForm.sourceType === "local" && !libForm.rootPath.trim()) {
+        toast.warning("请输入目录路径");
+        return;
+      }
+      if (libForm.sourceType === "webdav" && !libForm.endpoint.trim()) {
+        toast.warning("请输入 WebDAV 地址");
+        return;
+      }
+      if (libForm.sourceType === "smb" && (!libForm.endpoint.trim() || !libForm.shareName.trim())) {
+        toast.warning("请输入 SMB 服务器地址与共享名");
+        return;
+      }
     }
     setSubmitting(true);
     try {
@@ -212,6 +293,12 @@ export default function MediaLibrariesPage() {
       if (editingLib) {
         await LibraryService.Update(editingLib.id, {
           name: libForm.name,
+          endpoint: libForm.endpoint,
+          shareName: libForm.shareName,
+          username: libForm.username,
+          password: libForm.password,
+          rootPath: libForm.rootPath,
+          strmOutputDir: libForm.strmOutputDir,
           automation: libForm.automation,
           autoOrganize: libForm.autoOrganize,
           moveMode: libForm.moveMode,
@@ -223,8 +310,15 @@ export default function MediaLibrariesPage() {
         toast.success("已更新");
       } else {
         await LibraryService.Create({
+          libraryId: 0,
           name: libForm.name,
+          sourceType: libForm.sourceType,
+          endpoint: libForm.endpoint,
+          shareName: libForm.shareName,
+          username: libForm.username,
+          password: libForm.password,
           rootPath: libForm.rootPath,
+          strmOutputDir: libForm.strmOutputDir,
           automation: libForm.automation,
           autoOrganize: libForm.autoOrganize,
           moveMode: libForm.moveMode,
@@ -414,9 +508,19 @@ export default function MediaLibrariesPage() {
                 <TableBody>
                   {libraries.map((lib) => (
                     <TableRow key={lib.id}>
-                      <TableCell className="font-medium">{lib.name}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {lib.rootPath}
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          <span>{lib.name}</span>
+                          <span className="rounded border border-border bg-secondary/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {SOURCE_LABELS[lib.sourceType || "local"] ?? "本地"}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell
+                        className="max-w-[320px] truncate font-mono text-xs text-muted-foreground"
+                        title={formatLibraryLocation(lib)}
+                      >
+                        {formatLibraryLocation(lib)}
                       </TableCell>
                       <TableCell className="font-mono text-xs">{lib.automation}</TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
@@ -646,22 +750,66 @@ export default function MediaLibrariesPage() {
 
       {/* Create / Edit Library Dialog */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingLib ? editingLib.name : "添加媒体库"}</DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4">
+            {!editingLib && (
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">来源类型</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { value: "local", label: "本地目录" },
+                      { value: "webdav", label: "WebDAV" },
+                      { value: "smb", label: "SMB" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = libForm.sourceType === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          setLibForm((prev) => ({
+                            ...prev,
+                            sourceType: opt.value,
+                            rootPath: opt.value === "local" ? "" : prev.rootPath || "/",
+                            moveMode:
+                              opt.value !== "local" &&
+                              prev.moveMode !== "move" &&
+                              prev.moveMode !== "strm"
+                                ? "move"
+                                : prev.moveMode,
+                          }))
+                        }
+                        className={cn(
+                          "rounded-md border px-3 py-1.5 text-xs transition-colors cursor-pointer",
+                          active
+                            ? "border-accent bg-accent/12 text-accent font-medium"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">名称</label>
               <Input
                 value={libForm.name}
                 onChange={(e) => setLibForm({ ...libForm, name: e.target.value })}
-                placeholder="留空默认使用目录名"
+                placeholder="留空默认使用目录或共享名"
               />
             </div>
 
-            {!editingLib && (
+            {libForm.sourceType === "local" && !editingLib && (
               <div>
                 <label className="mb-1.5 block text-xs text-muted-foreground">目录路径</label>
                 <div className="flex items-center gap-2">
@@ -689,9 +837,106 @@ export default function MediaLibrariesPage() {
               </div>
             )}
 
+            {libForm.sourceType === "webdav" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs text-muted-foreground">WebDAV 地址</label>
+                  <Input
+                    value={libForm.endpoint}
+                    onChange={(e) => setLibForm({ ...libForm, endpoint: e.target.value })}
+                    placeholder="https://nas.local:5244/dav"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-muted-foreground">远程子目录</label>
+                  <Input
+                    value={libForm.rootPath}
+                    onChange={(e) => setLibForm({ ...libForm, rootPath: e.target.value })}
+                    placeholder="/"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">用户名</label>
+                    <Input
+                      value={libForm.username}
+                      onChange={(e) => setLibForm({ ...libForm, username: e.target.value })}
+                      placeholder="可选"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">密码</label>
+                    <Input
+                      type="password"
+                      value={libForm.password}
+                      onChange={(e) => setLibForm({ ...libForm, password: e.target.value })}
+                      placeholder={editingLib?.hasPassword ? "已保存，留空不变" : "可选"}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {libForm.sourceType === "smb" && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">SMB 服务器</label>
+                    <Input
+                      value={libForm.endpoint}
+                      onChange={(e) => setLibForm({ ...libForm, endpoint: e.target.value })}
+                      placeholder="192.168.1.10"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">共享名</label>
+                    <Input
+                      value={libForm.shareName}
+                      onChange={(e) => setLibForm({ ...libForm, shareName: e.target.value })}
+                      placeholder="media"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-muted-foreground">远程子目录</label>
+                  <Input
+                    value={libForm.rootPath}
+                    onChange={(e) => setLibForm({ ...libForm, rootPath: e.target.value })}
+                    placeholder="/"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">用户名</label>
+                    <Input
+                      value={libForm.username}
+                      onChange={(e) => setLibForm({ ...libForm, username: e.target.value })}
+                      placeholder="admin"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs text-muted-foreground">密码</label>
+                    <Input
+                      type="password"
+                      value={libForm.password}
+                      onChange={(e) => setLibForm({ ...libForm, password: e.target.value })}
+                      placeholder={editingLib?.hasPassword ? "已保存，留空不变" : "可选"}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1.5 block text-xs text-muted-foreground">监控级别</label>
+                <label className="mb-1.5 block text-xs text-muted-foreground">
+                  {libForm.sourceType === "local" ? "监控级别" : "扫描策略"}
+                </label>
                 <Select
                   value={libForm.automation}
                   onValueChange={(value) => setLibForm({ ...libForm, automation: value })}
@@ -701,8 +946,12 @@ export default function MediaLibrariesPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">关闭</SelectItem>
-                    <SelectItem value="watch">仅监控关联</SelectItem>
-                    <SelectItem value="scrape">监控并刮削</SelectItem>
+                    <SelectItem value="watch">
+                      {libForm.sourceType === "local" ? "仅监控关联" : "仅扫描关联"}
+                    </SelectItem>
+                    <SelectItem value="scrape">
+                      {libForm.sourceType === "local" ? "监控并刮削" : "扫描并刮削"}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -716,15 +965,53 @@ export default function MediaLibrariesPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="move">move</SelectItem>
-                    <SelectItem value="copy">copy</SelectItem>
-                    <SelectItem value="hardlink">hardlink</SelectItem>
-                    <SelectItem value="symlink">symlink</SelectItem>
-                    <SelectItem value="strm">strm</SelectItem>
+                    <SelectItem value="move">
+                      {libForm.sourceType === "local" ? "move" : "move (远程移动)"}
+                    </SelectItem>
+                    {libForm.sourceType === "local" && (
+                      <>
+                        <SelectItem value="copy">copy</SelectItem>
+                        <SelectItem value="hardlink">hardlink</SelectItem>
+                        <SelectItem value="symlink">symlink</SelectItem>
+                      </>
+                    )}
+                    <SelectItem value="strm">
+                      {libForm.sourceType === "local" ? "strm" : "strm (本地生成)"}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
+
+            {libForm.sourceType !== "local" && libForm.moveMode === "strm" && (
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">
+                  本地 STRM 输出目录
+                </label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={libForm.strmOutputDir}
+                    onChange={(e) => setLibForm({ ...libForm, strmOutputDir: e.target.value })}
+                    placeholder="D:\Emby\Strm"
+                    className="flex-1 font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void LibraryService.PickDirectory()
+                        .then((dir) => {
+                          if (dir) setLibForm((prev) => ({ ...prev, strmOutputDir: dir }));
+                        })
+                        .catch(() => {})
+                    }
+                  >
+                    浏览
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">路径模板</label>
@@ -787,13 +1074,23 @@ export default function MediaLibrariesPage() {
             </div>
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setFormOpen(false)}>
-              取消
+          <DialogFooter className="sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleTestConnection()}
+              disabled={testingConn}
+            >
+              {testingConn ? "测试中..." : "测试连接"}
             </Button>
-            <Button onClick={() => void handleSubmitLib()} disabled={submitting}>
-              保存
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setFormOpen(false)}>
+                取消
+              </Button>
+              <Button onClick={() => void handleSubmitLib()} disabled={submitting}>
+                保存
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

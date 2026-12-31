@@ -6,15 +6,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
+	"magpie/internal/core/storage"
 	"magpie/internal/model"
 )
 
-// OpenMediaFile opens a linked/indexed local video with the OS default player.
+// OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL) with the OS default player.
 func (s *LibraryService) OpenMediaFile(fileID uint) error {
 	mf, err := s.findMediaFile(fileID)
 	if err != nil {
 		return err
+	}
+	lower := strings.ToLower(mf.Path)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		target := mf.Path
+		var lib model.Library
+		if s.db.First(&lib, mf.LibraryID).Error == nil {
+			if fsBackend, openErr := storage.OpenForLibrary(lib); openErr == nil {
+				target = fsBackend.PlaybackURL(mf.Path)
+				_ = fsBackend.Close()
+			}
+		}
+		return launchLocalPath(target, false)
+	}
+	if strings.HasPrefix(mf.Path, `\\`) {
+		return launchLocalPath(mf.Path, false)
 	}
 	if info, err := os.Stat(mf.Path); err != nil || info.IsDir() {
 		return fmt.Errorf("本地视频文件不存在或已被移动: %s", mf.Path)
@@ -27,6 +44,17 @@ func (s *LibraryService) OpenMediaFolder(fileID uint) error {
 	mf, err := s.findMediaFile(fileID)
 	if err != nil {
 		return err
+	}
+	lower := strings.ToLower(mf.Path)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		parent := mf.Path
+		if idx := strings.LastIndex(parent, "/"); idx > 0 {
+			parent = parent[:idx+1]
+		}
+		return launchLocalPath(parent, false)
+	}
+	if strings.HasPrefix(mf.Path, `\\`) {
+		return launchLocalPath(mf.Path, true)
 	}
 	if _, err := os.Stat(mf.Path); err != nil {
 		if _, dirErr := os.Stat(filepath.Dir(mf.Path)); dirErr != nil {

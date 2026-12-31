@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"magpie/internal/core/parsing"
+	"magpie/internal/core/storage"
 	"magpie/internal/model"
 )
 
@@ -113,7 +114,7 @@ func (w *Watcher) SyncLibraries() error {
 
 	desired := make(map[string]struct{})
 	for _, lib := range libs {
-		if lib.Automation == "none" {
+		if lib.Automation == "none" || storage.IsRemote(lib) {
 			continue
 		}
 		absRoot, err := filepath.Abs(lib.RootPath)
@@ -159,7 +160,7 @@ func (w *Watcher) findLibraryForPath(path string) (model.Library, bool) {
 	var best model.Library
 	bestLen := -1
 	for _, lib := range w.libs {
-		if lib.Automation == "none" {
+		if lib.Automation == "none" || storage.IsRemote(lib) {
 			continue
 		}
 		absRoot, err := filepath.Abs(lib.RootPath)

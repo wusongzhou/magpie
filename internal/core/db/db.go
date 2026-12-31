@@ -69,6 +69,13 @@ func Open(dbPath string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("create metadata number lookup index: %w", err)
 	}
 
+	// Drop legacy unique index on libraries.root_path so multiple remote (WebDAV/SMB)
+	// libraries can share subpaths like "/" across different endpoints/shares.
+	if err := gormDB.Exec(`DROP INDEX IF EXISTS idx_libraries_root_path`).Error; err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("drop legacy library root_path unique index: %w", err)
+	}
+
 	return gormDB, nil
 }
 

@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"magpie/internal/core/parsing"
+	"magpie/internal/core/storage"
 	"magpie/internal/model"
 )
 
@@ -90,9 +90,15 @@ func (s *Scanner) RegisterOrUpdateFile(lib model.Library, filePath string, fileS
 		return false, false, false, nil, nil
 	}
 
-	absPath, err := filepath.Abs(filePath)
-	if err != nil {
-		absPath = filepath.Clean(filePath)
+	var absPath string
+	if storage.IsRemote(lib) {
+		absPath = strings.TrimSpace(filePath)
+	} else {
+		var absErr error
+		absPath, absErr = filepath.Abs(filePath)
+		if absErr != nil {
+			absPath = filepath.Clean(filePath)
+		}
 	}
 	pathKey := parsing.NormalizePathKey(absPath)
 	fi := parsing.ParseFileInfo(absPath, lib.SubtitleExts)
@@ -163,45 +169,29 @@ func (s *Scanner) RegisterOrUpdateFile(lib model.Library, filePath string, fileS
 	return added, linked, queuedScrape, &existing, nil
 }
 
-// ScanLibrary walks a library root directory, registers/updates video files,
+// ScanLibrary walks a library root (local, WebDAV, or SMB), registers/updates video files,
 // auto-links matching Metadata, and prunes stale MediaFile rows whose files disappeared.
 func (s *Scanner) ScanLibrary(ctx context.Context, lib model.Library) (ScanResult, error) {
 	var res ScanResult
-	absRoot, err := filepath.Abs(lib.RootPath)
+	fsBackend, err := storage.OpenForLibrary(lib)
 	if err != nil {
 		return res, err
 	}
-	if _, err := os.Stat(absRoot); err != nil {
-		return res, err
-	}
+	defer fsBackend.Close()
 
+	isRemote := storage.IsRemote(lib)
 	seenPaths := make(map[string]struct{})
 	queuedNumbers := make(map[string]struct{})
 
-	walkErr := filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, err error) error {
+	walkErr := fsBackend.Walk(ctx, shouldSkipDir, func(entry storage.FileEntry) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if path != absRoot && shouldSkipDir(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !parsing.IsVideoFile(path) {
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			res.Skipped++
+		if entry.IsDir || !parsing.IsVideoFile(entry.AbsPath) {
 			return nil
 		}
 
-		absFile, _ := filepath.Abs(path)
-		seenPaths[parsing.NormalizePathKey(absFile)] = struct{}{}
+		seenPaths[parsing.NormalizePathKey(entry.AbsPath)] = struct{}{}
 
 		// Avoid queueing duplicate scrape tasks for the same number within one scan.
 		origEnq := s.enqueueScrape
@@ -221,7 +211,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib model.Library) (ScanResul
 			return t, qErr
 		}
 
-		added, linked, queued, mf, regErr := dedupScanner.RegisterOrUpdateFile(lib, absFile, info.Size())
+		added, linked, queued, mf, regErr := dedupScanner.RegisterOrUpdateFile(lib, entry.AbsPath, entry.Size)
 		if regErr != nil {
 			res.Skipped++
 			return nil
@@ -247,12 +237,18 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib model.Library) (ScanResul
 		return res, walkErr
 	}
 
-	// Prune stale DB indexes in this library that no longer exist on disk.
+	// Prune stale DB indexes in this library that no longer exist.
 	var existingFiles []model.MediaFile
 	if err := s.db.Where("library_id = ?", lib.ID).Find(&existingFiles).Error; err == nil {
 		for _, ef := range existingFiles {
 			if _, ok := seenPaths[ef.PathKey]; !ok {
-				if _, statErr := os.Stat(ef.Path); os.IsNotExist(statErr) {
+				shouldDelete := isRemote
+				if !isRemote {
+					if _, statErr := os.Stat(ef.Path); os.IsNotExist(statErr) {
+						shouldDelete = true
+					}
+				}
+				if shouldDelete {
 					if delErr := s.db.Delete(&model.MediaFile{}, ef.ID).Error; delErr == nil {
 						res.Removed++
 					}

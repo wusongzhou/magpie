@@ -2,11 +2,17 @@ package model
 
 import "time"
 
-// Library represents a local media root directory with discovery and organization rules.
+// Library represents a local or remote (WebDAV/SMB) media root directory with discovery and organization rules.
 type Library struct {
 	ID                uint      `gorm:"primaryKey" json:"id"`
 	Name              string    `gorm:"type:text;not null" json:"name"`
-	RootPath          string    `gorm:"type:text;not null;uniqueIndex" json:"rootPath"`
+	SourceType        string    `gorm:"type:text;not null;default:'local'" json:"sourceType"`
+	Endpoint          string    `gorm:"type:text;not null;default:''" json:"endpoint"`
+	ShareName         string    `gorm:"type:text;not null;default:''" json:"shareName"`
+	Username          string    `gorm:"type:text;not null;default:''" json:"username"`
+	Password          string    `gorm:"type:text;not null;default:''" json:"password"`
+	RootPath          string    `gorm:"type:text;not null;index" json:"rootPath"`
+	StrmOutputDir     string    `gorm:"type:text;not null;default:''" json:"strmOutputDir"`
 	Automation        string    `gorm:"type:text;not null;default:'scrape'" json:"automation"`
 	AutoOrganize      bool      `gorm:"not null;default:false" json:"autoOrganize"`
 	MoveMode          string    `gorm:"type:text;not null;default:'move'" json:"moveMode"`

@@ -12,6 +12,7 @@ import (
 	"magpie/internal/core/config"
 	"magpie/internal/core/parsing"
 	"magpie/internal/core/resource"
+	"magpie/internal/core/storage"
 	"magpie/internal/model"
 )
 
@@ -47,6 +48,27 @@ func (o *Organizer) PreviewPath(mf *model.MediaFile, meta *model.Metadata, lib *
 		ext = ".strm"
 	}
 	tctx := BuildContext(meta, mf, fi, ext)
+
+	if storage.IsRemote(*lib) {
+		if lib.MoveMode == "strm" {
+			outDir := strings.TrimSpace(lib.StrmOutputDir)
+			if outDir == "" {
+				return "", fmt.Errorf("远程媒体库使用 strm 整理方式时，请先配置本地 STRM 输出目录")
+			}
+			return ResolveTargetPath(outDir, lib.VideoTemplate, tctx, ext)
+		}
+		rel, err := RenderRelativePath(lib.VideoTemplate, tctx, ext)
+		if err != nil {
+			return "", err
+		}
+		fsBackend, err := storage.OpenForLibrary(*lib)
+		if err != nil {
+			return "", err
+		}
+		defer fsBackend.Close()
+		return fsBackend.ResolveTargetPath(filepath.ToSlash(rel))
+	}
+
 	return ResolveTargetPath(lib.RootPath, lib.VideoTemplate, tctx, ext)
 }
 
@@ -138,9 +160,12 @@ func (o *Organizer) resolveCachedDiskPath(urls []string) string {
 
 // OrganizeFile moves/copies/links a bound MediaFile to its template destination,
 // relocates matching external subtitles, writes Emby/Jellyfin NFO, and exports cached artwork.
-func (o *Organizer) OrganizeFile(_ context.Context, mf *model.MediaFile, meta *model.Metadata, lib *model.Library, cfg config.Config) (*OrganizeResult, error) {
+func (o *Organizer) OrganizeFile(ctx context.Context, mf *model.MediaFile, meta *model.Metadata, lib *model.Library, cfg config.Config) (*OrganizeResult, error) {
 	if mf.MetadataID == nil {
 		return nil, fmt.Errorf("视频文件尚未关联元数据，无法整理")
+	}
+	if storage.IsRemote(*lib) {
+		return o.organizeRemoteFile(ctx, mf, meta, lib, cfg)
 	}
 	if _, err := os.Stat(mf.Path); err != nil {
 		return nil, fmt.Errorf("源视频文件不存在: %w", err)
@@ -249,4 +274,236 @@ func (o *Organizer) OrganizeFile(_ context.Context, mf *model.MediaFile, meta *m
 	}
 
 	return res, nil
+}
+
+// organizeRemoteFile handles organizing a WebDAV or SMB media file either by
+// generating local .strm + NFO + artwork (MoveMode == "strm") or by moving the
+// file on the remote server and uploading NFO + artwork directly over the protocol.
+func (o *Organizer) organizeRemoteFile(ctx context.Context, mf *model.MediaFile, meta *model.Metadata, lib *model.Library, cfg config.Config) (*OrganizeResult, error) {
+	fsBackend, err := storage.OpenForLibrary(*lib)
+	if err != nil {
+		return nil, err
+	}
+	defer fsBackend.Close()
+
+	exists, err := fsBackend.Exists(ctx, mf.Path)
+	if err != nil {
+		return nil, fmt.Errorf("检查远程视频文件失败: %w", err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("远程视频文件不存在: %s", mf.Path)
+	}
+
+	targetPath, err := o.PreviewPath(mf, meta, lib)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &OrganizeResult{
+		SourcePath: mf.Path,
+		TargetPath: targetPath,
+	}
+
+	copySet := make(map[string]bool, len(lib.CopyResources))
+	for _, c := range lib.CopyResources {
+		copySet[strings.ToLower(strings.TrimSpace(c))] = true
+	}
+	badges := collectBadges(mf, meta)
+	customWmDir := filepath.Join(o.dataDir, "watermarks")
+
+	if lib.MoveMode == "strm" {
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			return nil, fmt.Errorf("创建 STRM 输出目录失败: %w", err)
+		}
+		playURL := fsBackend.PlaybackURL(mf.Path)
+		if err := os.WriteFile(targetPath, []byte(playURL+"\n"), 0o644); err != nil {
+			return nil, fmt.Errorf("写入 STRM 文件失败: %w", err)
+		}
+		targetDir := filepath.Dir(targetPath)
+		if lib.WriteNFO {
+			nfoBytes, err := GenerateNFO(meta)
+			if err != nil {
+				return nil, fmt.Errorf("生成 NFO 失败: %w", err)
+			}
+			videoStem := strings.TrimSuffix(filepath.Base(targetPath), filepath.Ext(targetPath))
+			nfoPath := filepath.Join(targetDir, videoStem+".nfo")
+			if err := os.WriteFile(nfoPath, nfoBytes, 0o644); err != nil {
+				return nil, fmt.Errorf("写入 NFO 失败: %w", err)
+			}
+			res.NFOPath = nfoPath
+		}
+		res.ResourcesCopied = o.exportLocalArtwork(targetDir, meta, copySet, badges, cfg.Watermark, customWmDir)
+		mf.Status = "organized"
+		if err := o.db.Model(&model.MediaFile{}).Where("id = ?", mf.ID).Update("status", mf.Status).Error; err != nil {
+			return nil, fmt.Errorf("更新文件索引失败: %w", err)
+		}
+		return res, nil
+	}
+
+	// Remote move + remote NFO/artwork upload.
+	if err := fsBackend.Move(ctx, mf.Path, targetPath); err != nil {
+		return nil, fmt.Errorf("移动远程视频文件失败: %w", err)
+	}
+
+	remoteDir := remoteDirOf(targetPath)
+	if lib.WriteNFO {
+		nfoBytes, err := GenerateNFO(meta)
+		if err != nil {
+			return nil, fmt.Errorf("生成 NFO 失败: %w", err)
+		}
+		base := remoteBaseOf(targetPath)
+		videoStem := strings.TrimSuffix(base, filepath.Ext(base))
+		nfoPath := remoteJoin(remoteDir, videoStem+".nfo")
+		if err := fsBackend.WriteFile(ctx, nfoPath, nfoBytes); err != nil {
+			return nil, fmt.Errorf("上传 NFO 失败: %w", err)
+		}
+		res.NFOPath = nfoPath
+	}
+
+	uploadWatermarked := func(srcPath, dstRemote string) bool {
+		tmpFile, err := os.CreateTemp("", "magpie-wm-*.jpg")
+		if err != nil {
+			return false
+		}
+		tmpPath := tmpFile.Name()
+		_ = tmpFile.Close()
+		defer os.Remove(tmpPath)
+
+		if err := ApplyWatermarks(srcPath, tmpPath, badges, cfg.Watermark, customWmDir); err != nil {
+			return false
+		}
+		data, err := os.ReadFile(tmpPath)
+		if err != nil {
+			return false
+		}
+		return fsBackend.WriteFile(ctx, dstRemote, data) == nil
+	}
+
+	uploadRaw := func(srcPath, dstRemote string) bool {
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return false
+		}
+		return fsBackend.WriteFile(ctx, dstRemote, data) == nil
+	}
+
+	if copySet["poster"] {
+		if src := o.resolveCachedDiskPath(meta.PosterURLs); src != "" {
+			if uploadWatermarked(src, remoteJoin(remoteDir, "poster.jpg")) {
+				res.ResourcesCopied++
+			}
+		}
+	}
+	if copySet["thumb"] {
+		if src := o.resolveCachedDiskPath(meta.ThumbURLs); src != "" {
+			if uploadWatermarked(src, remoteJoin(remoteDir, "thumb.jpg")) {
+				res.ResourcesCopied++
+			}
+			if uploadRaw(src, remoteJoin(remoteDir, "fanart.jpg")) {
+				res.ResourcesCopied++
+			}
+		}
+	}
+	if copySet["extrafanart"] {
+		for _, stills := range meta.Extrafanart {
+			idx := 1
+			for _, u := range stills {
+				if src := o.resolveCachedDiskPath([]string{u}); src != "" {
+					dst := remoteJoin(remoteJoin(remoteDir, "extrafanart"), fmt.Sprintf("%d.jpg", idx))
+					if uploadRaw(src, dst) {
+						res.ResourcesCopied++
+						idx++
+					}
+				}
+			}
+			break
+		}
+	}
+
+	mf.Path = targetPath
+	mf.PathKey = parsing.NormalizePathKey(targetPath)
+	mf.Status = "organized"
+	if err := o.db.Model(&model.MediaFile{}).Where("id = ?", mf.ID).Updates(map[string]any{
+		"path":     mf.Path,
+		"path_key": mf.PathKey,
+		"status":   mf.Status,
+	}).Error; err != nil {
+		return nil, fmt.Errorf("更新文件索引失败: %w", err)
+	}
+
+	return res, nil
+}
+
+func (o *Organizer) exportLocalArtwork(targetDir string, meta *model.Metadata, copySet map[string]bool, badges []string, wmCfg config.WatermarkConfig, customWmDir string) int {
+	copied := 0
+	if copySet["poster"] {
+		if src := o.resolveCachedDiskPath(meta.PosterURLs); src != "" {
+			if err := ApplyWatermarks(src, filepath.Join(targetDir, "poster.jpg"), badges, wmCfg, customWmDir); err == nil {
+				copied++
+			}
+		}
+	}
+	if copySet["thumb"] {
+		if src := o.resolveCachedDiskPath(meta.ThumbURLs); src != "" {
+			if err := ApplyWatermarks(src, filepath.Join(targetDir, "thumb.jpg"), badges, wmCfg, customWmDir); err == nil {
+				copied++
+			}
+			if err := copyRawFile(src, filepath.Join(targetDir, "fanart.jpg")); err == nil {
+				copied++
+			}
+		}
+	}
+	if copySet["extrafanart"] {
+		for _, stills := range meta.Extrafanart {
+			idx := 1
+			for _, u := range stills {
+				if src := o.resolveCachedDiskPath([]string{u}); src != "" {
+					dst := filepath.Join(targetDir, "extrafanart", fmt.Sprintf("%d.jpg", idx))
+					if err := copyRawFile(src, dst); err == nil {
+						copied++
+						idx++
+					}
+				}
+			}
+			break
+		}
+	}
+	return copied
+}
+
+func remoteDirOf(p string) string {
+	if strings.HasPrefix(p, `\\`) {
+		idx := strings.LastIndex(p, `\`)
+		if idx > 0 {
+			return p[:idx]
+		}
+		return p
+	}
+	idx := strings.LastIndex(p, "/")
+	if idx > 0 {
+		return p[:idx]
+	}
+	return p
+}
+
+func remoteBaseOf(p string) string {
+	if strings.HasPrefix(p, `\\`) {
+		idx := strings.LastIndex(p, `\`)
+		if idx >= 0 {
+			return p[idx+1:]
+		}
+		return p
+	}
+	idx := strings.LastIndex(p, "/")
+	if idx >= 0 {
+		return p[idx+1:]
+	}
+	return p
+}
+
+func remoteJoin(dir, elem string) string {
+	if strings.HasPrefix(dir, `\\`) {
+		return strings.TrimRight(dir, `\`) + `\` + strings.TrimLeft(elem, `\`)
+	}
+	return strings.TrimRight(dir, "/") + "/" + strings.TrimLeft(elem, "/")
 }

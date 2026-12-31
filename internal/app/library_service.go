@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"magpie/internal/core/library"
 	"magpie/internal/core/organize"
 	"magpie/internal/core/parsing"
+	"magpie/internal/core/storage"
 	"magpie/internal/core/task"
 	"magpie/internal/model"
 )
@@ -18,7 +20,13 @@ import (
 type LibraryItem struct {
 	ID            uint     `json:"id"`
 	Name          string   `json:"name"`
+	SourceType    string   `json:"sourceType"`
+	Endpoint      string   `json:"endpoint"`
+	ShareName     string   `json:"shareName"`
+	Username      string   `json:"username"`
+	HasPassword   bool     `json:"hasPassword"`
 	RootPath      string   `json:"rootPath"`
+	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
 	MoveMode      string   `json:"moveMode"`
@@ -32,8 +40,15 @@ type LibraryItem struct {
 }
 
 type CreateLibraryRequest struct {
+	LibraryID     uint     `json:"libraryId"`
 	Name          string   `json:"name"`
+	SourceType    string   `json:"sourceType"`
+	Endpoint      string   `json:"endpoint"`
+	ShareName     string   `json:"shareName"`
+	Username      string   `json:"username"`
+	Password      string   `json:"password"`
 	RootPath      string   `json:"rootPath"`
+	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
 	MoveMode      string   `json:"moveMode"`
@@ -45,6 +60,12 @@ type CreateLibraryRequest struct {
 
 type UpdateLibraryRequest struct {
 	Name          string   `json:"name"`
+	Endpoint      string   `json:"endpoint"`
+	ShareName     string   `json:"shareName"`
+	Username      string   `json:"username"`
+	Password      string   `json:"password"`
+	RootPath      string   `json:"rootPath"`
+	StrmOutputDir string   `json:"strmOutputDir"`
 	Automation    string   `json:"automation"`
 	AutoOrganize  bool     `json:"autoOrganize"`
 	MoveMode      string   `json:"moveMode"`
@@ -123,7 +144,13 @@ func toLibraryItem(l model.Library, fileCount int64) LibraryItem {
 	return LibraryItem{
 		ID:            l.ID,
 		Name:          l.Name,
+		SourceType:    storage.NormalizeSourceType(l.SourceType),
+		Endpoint:      l.Endpoint,
+		ShareName:     l.ShareName,
+		Username:      l.Username,
+		HasPassword:   l.Password != "",
 		RootPath:      l.RootPath,
+		StrmOutputDir: l.StrmOutputDir,
 		Automation:    l.Automation,
 		AutoOrganize:  l.AutoOrganize,
 		MoveMode:      l.MoveMode,
@@ -175,15 +202,55 @@ func (s *LibraryService) List() ([]LibraryItem, error) {
 }
 
 func (s *LibraryService) Create(req CreateLibraryRequest) (*LibraryItem, error) {
-	rootPath := strings.TrimSpace(req.RootPath)
-	if rootPath == "" {
-		return nil, fmt.Errorf("媒体库目录不能为空")
+	sourceType := storage.NormalizeSourceType(req.SourceType)
+	endpoint := strings.TrimSpace(req.Endpoint)
+	shareName := strings.Trim(strings.TrimSpace(req.ShareName), `\/`)
+	username := strings.TrimSpace(req.Username)
+	password := req.Password
+	strmDir := strings.TrimSpace(req.StrmOutputDir)
+	if strmDir != "" {
+		strmDir = filepath.Clean(strmDir)
 	}
-	cleanPath := filepath.Clean(rootPath)
+
+	var cleanPath string
+	var defaultName string
+	switch sourceType {
+	case storage.SourceLocal:
+		rootPath := strings.TrimSpace(req.RootPath)
+		if rootPath == "" {
+			return nil, fmt.Errorf("媒体库目录不能为空")
+		}
+		cleanPath = filepath.Clean(rootPath)
+		defaultName = filepath.Base(cleanPath)
+	case storage.SourceWebDAV:
+		if endpoint == "" {
+			return nil, fmt.Errorf("WebDAV 地址不能为空")
+		}
+		cleanPath = storage.NormalizeRemoteSubPath(req.RootPath)
+		defaultName = "WebDAV " + cleanPath
+	case storage.SourceSMB:
+		if endpoint == "" {
+			return nil, fmt.Errorf("SMB 服务器地址不能为空")
+		}
+		if shareName == "" {
+			return nil, fmt.Errorf("SMB 共享名不能为空")
+		}
+		cleanPath = storage.NormalizeRemoteSubPath(req.RootPath)
+		defaultName = fmt.Sprintf("SMB %s/%s", endpoint, shareName)
+	}
+
+	// Prevent duplicate identical source+endpoint+share+rootPath entries.
+	var dupCount int64
+	s.db.Model(&model.Library{}).
+		Where("source_type = ? AND endpoint = ? AND share_name = ? AND root_path = ?", sourceType, endpoint, shareName, cleanPath).
+		Count(&dupCount)
+	if dupCount > 0 {
+		return nil, fmt.Errorf("相同来源与路径的媒体库已存在")
+	}
 
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		name = filepath.Base(cleanPath)
+		name = defaultName
 	}
 	automation := strings.TrimSpace(req.Automation)
 	if automation == "" {
@@ -204,7 +271,13 @@ func (s *LibraryService) Create(req CreateLibraryRequest) (*LibraryItem, error) 
 
 	lib := model.Library{
 		Name:          name,
+		SourceType:    sourceType,
+		Endpoint:      endpoint,
+		ShareName:     shareName,
+		Username:      username,
+		Password:      password,
 		RootPath:      cleanPath,
+		StrmOutputDir: strmDir,
 		Automation:    automation,
 		AutoOrganize:  req.AutoOrganize,
 		MoveMode:      moveMode,
@@ -232,6 +305,29 @@ func (s *LibraryService) Update(id uint, req UpdateLibraryRequest) (*LibraryItem
 	if name := strings.TrimSpace(req.Name); name != "" {
 		lib.Name = name
 	}
+	if storage.IsRemote(lib) {
+		if ep := strings.TrimSpace(req.Endpoint); ep != "" {
+			lib.Endpoint = ep
+		}
+		if lib.SourceType == storage.SourceSMB {
+			if sn := strings.Trim(strings.TrimSpace(req.ShareName), `\/`); sn != "" {
+				lib.ShareName = sn
+			}
+		}
+		lib.Username = strings.TrimSpace(req.Username)
+		if req.Password != "" {
+			lib.Password = req.Password
+		}
+		if strings.TrimSpace(req.RootPath) != "" {
+			lib.RootPath = storage.NormalizeRemoteSubPath(req.RootPath)
+		}
+	}
+	strmDir := strings.TrimSpace(req.StrmOutputDir)
+	if strmDir != "" {
+		lib.StrmOutputDir = filepath.Clean(strmDir)
+	} else {
+		lib.StrmOutputDir = ""
+	}
 	if auto := strings.TrimSpace(req.Automation); auto != "" {
 		lib.Automation = auto
 	}
@@ -257,6 +353,45 @@ func (s *LibraryService) Update(id uint, req UpdateLibraryRequest) (*LibraryItem
 	_ = s.db.Model(&model.MediaFile{}).Where("library_id = ?", lib.ID).Count(&cnt).Error
 	item := toLibraryItem(lib, cnt)
 	return &item, nil
+}
+
+// TestLibraryConnection validates connectivity to a local, WebDAV, or SMB media source.
+func (s *LibraryService) TestLibraryConnection(req CreateLibraryRequest) (string, error) {
+	sourceType := storage.NormalizeSourceType(req.SourceType)
+	password := req.Password
+	if password == "" && req.LibraryID > 0 {
+		var existing model.Library
+		if s.db.First(&existing, req.LibraryID).Error == nil {
+			password = existing.Password
+		}
+	}
+
+	rootPath := strings.TrimSpace(req.RootPath)
+	if sourceType != storage.SourceLocal {
+		rootPath = storage.NormalizeRemoteSubPath(rootPath)
+	}
+
+	lib := model.Library{
+		SourceType: sourceType,
+		Endpoint:   strings.TrimSpace(req.Endpoint),
+		ShareName:  strings.Trim(strings.TrimSpace(req.ShareName), `\/`),
+		Username:   strings.TrimSpace(req.Username),
+		Password:   password,
+		RootPath:   rootPath,
+	}
+
+	fsBackend, err := storage.OpenForLibrary(lib)
+	if err != nil {
+		return "", err
+	}
+	defer fsBackend.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := fsBackend.TestConnection(ctx); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("连接成功 (%s)", strings.ToUpper(sourceType)), nil
 }
 
 // Delete removes a library and cascades deletion of its media_files index rows (disk files untouched).

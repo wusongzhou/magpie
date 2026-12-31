@@ -45,7 +45,7 @@ export function ListMediaFiles(req: $models.MediaFileListRequest): $CancellableP
 }
 
 /**
- * OpenMediaFile opens a linked/indexed local video with the OS default player.
+ * OpenMediaFile opens a linked/indexed video (local, SMB UNC, or WebDAV URL) with the OS default player.
  */
 export function OpenMediaFile(fileID: number): $CancellablePromise<void> {
     return $Call.ByID(1010071582, fileID);
@@ -72,6 +72,13 @@ export function PreviewOrganizePath(fileID: number): $CancellablePromise<string>
 
 export function ScanLibrary(id: number): $CancellablePromise<$models.TaskItem | null> {
     return $Call.ByID(1305540896, id);
+}
+
+/**
+ * TestLibraryConnection validates connectivity to a local, WebDAV, or SMB media source.
+ */
+export function TestLibraryConnection(req: $models.CreateLibraryRequest): $CancellablePromise<string> {
+    return $Call.ByID(841974411, req);
 }
 
 export function Update(id: number, req: $models.UpdateLibraryRequest): $CancellablePromise<$models.LibraryItem | null> {
