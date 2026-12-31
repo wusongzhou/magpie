@@ -177,6 +177,9 @@ func (s *SystemService) DownloadAndInstallUpdate(req InstallUpdateRequest) (stri
 		proxyURL = s.getCfg().Network.ProxyURL
 	}
 	destDir := filepath.Join(os.TempDir(), "MagpieUpdate")
+	if runtime.GOOS == "android" && strings.TrimSpace(s.dataDir) != "" {
+		destDir = filepath.Join(s.dataDir, "updates")
+	}
 	applog.Info("updater", "开始下载更新包: %s", req.AssetName)
 
 	filePath, err := updater.Download(

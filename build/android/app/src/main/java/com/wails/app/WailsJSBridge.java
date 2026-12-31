@@ -116,6 +116,26 @@ public class WailsJSBridge {
     }
 
     /**
+     * Install a downloaded APK using FileProvider + ACTION_VIEW.
+     * Called from JavaScript: wails.installApk(path)
+     *
+     * @return "ok", "permission_required", or "error:<message>"
+     */
+    @JavascriptInterface
+    public String installApk(String apkPath) {
+        return bridge.installApk(apkPath);
+    }
+
+    /**
+     * Open an external URL in the system browser.
+     * Called from JavaScript: wails.openUrl(url)
+     */
+    @JavascriptInterface
+    public void openUrl(String url) {
+        bridge.openURL(url);
+    }
+
+    /**
      * Send a callback response to JavaScript
      */
     private void sendCallback(String callbackId, String result, String error) {

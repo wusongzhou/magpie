@@ -15,7 +15,7 @@ func LaunchInstaller(installerPath string) (shouldQuit bool, err error) {
 	ext := strings.ToLower(filepath.Ext(installerPath))
 	switch ext {
 	case ".msi":
-		cmd := exec.Command("msiexec.exe", "/i", installerPath)
+		cmd := exec.Command("msiexec.exe", "/i", installerPath, "/passive", "/norestart", "AUTO_LAUNCH=1")
 		if err := cmd.Start(); err != nil {
 			return false, fmt.Errorf("启动 MSI 安装向导失败: %w", err)
 		}

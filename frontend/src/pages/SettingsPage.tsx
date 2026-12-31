@@ -43,6 +43,25 @@ interface SettingsPageProps {
   appInfo: AppInfo | null;
 }
 
+interface AndroidWailsBridge {
+  platform?: () => string;
+  installApk?: (apkPath: string) => string;
+  openUrl?: (url: string) => void;
+}
+
+function getAndroidBridge(): AndroidWailsBridge | null {
+  const w = (window as unknown as { wails?: AndroidWailsBridge }).wails;
+  if (w && typeof w.platform === "function" && w.platform() === "android") {
+    return w;
+  }
+  return null;
+}
+
+function formatBytesMB(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0.0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 interface SettingsState {
   closeToTray: boolean;
   externalPlayer: string;
@@ -120,6 +139,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
+  const [downloadedApkPath, setDownloadedApkPath] = useState<string | null>(null);
   const [sites, setSites] = useState<SiteInfo[]>([]);
   const [acpPresets, setAcpPresets] = useState<ACPPreset[]>([]);
   const [activeRouteType, setActiveRouteType] = useState<string>("censored");
@@ -291,9 +311,37 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
     };
   }, []);
 
+  const openExternalUrl = (url: string) => {
+    const android = getAndroidBridge();
+    if (android?.openUrl) {
+      android.openUrl(url);
+      return;
+    }
+    void SystemService.OpenExternalURL(url).catch((err) => toast.error(String(err)));
+  };
+
+  const triggerAndroidApkInstall = (filePath: string) => {
+    const android = getAndroidBridge();
+    if (!android?.installApk) {
+      toast.info(`安装包已下载：${filePath}`);
+      return;
+    }
+    const result = android.installApk(filePath);
+    if (result === "ok") {
+      toast.success("已调起系统安装器，请按提示完成更新");
+    } else if (result === "permission_required") {
+      toast.info("请先允许 Magpie「安装未知应用」，授权返回后点击「立即安装」");
+    } else if (result.startsWith("error:")) {
+      toast.error(result.slice("error:".length));
+    } else {
+      toast.error(`调起安装器失败: ${result}`);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateError(null);
+    setDownloadedApkPath(null);
     try {
       const res = await SystemService.CheckForUpdate();
       setUpdateResult(res);
@@ -321,13 +369,17 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         assetName: updateResult.assetName,
         sha256: updateResult.sha256,
       });
-      if (updateResult.assetName.toLowerCase().endsWith(".msi")) {
-        toast.success("已启动安装向导，应用即将退出以完成升级");
+      const lowerName = updateResult.assetName.toLowerCase();
+      if (lowerName.endsWith(".msi")) {
+        toast.success("已启动自动升级，应用即将退出并在完成后自动重启");
+      } else if (lowerName.endsWith(".apk")) {
+        setDownloadedApkPath(filePath);
+        triggerAndroidApkInstall(filePath);
       } else {
         toast.success(`更新包已下载：${filePath}`);
       }
     } catch (err) {
-      toast.error(String(err));
+      toast.error(String(err).replace(/^RuntimeError:\s*/i, ""));
     } finally {
       setDownloadingUpdate(false);
     }
@@ -1062,9 +1114,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                       size="sm"
                       className="h-7 px-2.5 text-xs shrink-0"
                       onClick={() =>
-                        void SystemService.OpenExternalURL(
-                          "https://github.com/wusongzhou/magpie/releases",
-                        ).catch((err) => toast.error(String(err)))
+                        openExternalUrl("https://github.com/wusongzhou/magpie/releases")
                       }
                     >
                       前往 GitHub
@@ -1073,32 +1123,60 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                 )}
 
                 {updateResult?.hasUpdate && (
-                  <div className="space-y-3 rounded-md border border-border bg-secondary/45 p-4">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="flex items-baseline gap-2.5">
-                        <span className="font-mono text-sm font-medium text-accent">
-                          {updateResult.latestVersion}
-                        </span>
-                        {updateResult.size > 0 && (
-                          <span className="font-mono text-[11px] text-muted-foreground">
-                            {(updateResult.size / (1024 * 1024)).toFixed(1)} MB
+                  <div className="space-y-3 rounded-lg border border-border bg-surface/65 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {updateResult.currentVersion}
                           </span>
+                          <span className="text-muted-foreground/60">→</span>
+                          <span className="font-mono text-sm font-medium text-secondary">
+                            {updateResult.latestVersion}
+                          </span>
+                          {updateResult.size > 0 && (
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              {formatBytesMB(updateResult.size)}
+                            </span>
+                          )}
+                        </div>
+                        {updateResult.publishedAt && (
+                          <div className="font-mono text-[11px] text-muted-foreground/80">
+                            发布于 {updateResult.publishedAt.slice(0, 10)}
+                          </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {downloadedApkPath &&
+                          updateResult.assetName.toLowerCase().endsWith(".apk") && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 px-3 text-xs"
+                              onClick={() => triggerAndroidApkInstall(downloadedApkPath)}
+                              disabled={downloadingUpdate}
+                            >
+                              立即安装
+                            </Button>
+                          )}
                         {updateResult.downloadUrl && (
                           <Button
                             type="button"
                             size="sm"
+                            variant={downloadedApkPath ? "outline" : "default"}
                             className="h-7 px-3 text-xs"
                             onClick={() => void handleInstallUpdate()}
                             disabled={downloadingUpdate}
                           >
                             {downloadingUpdate
                               ? `下载中 ${downloadProgress?.percent ?? 0}%`
-                              : updateResult.isPortable
-                                ? "下载压缩包"
-                                : "下载并安装"}
+                              : updateResult.assetName.toLowerCase().endsWith(".apk")
+                                ? downloadedApkPath
+                                  ? "重新下载"
+                                  : "下载并安装 APK"
+                                : updateResult.isPortable
+                                  ? "下载便携包"
+                                  : "下载并更新"}
                           </Button>
                         )}
                         {updateResult.releaseUrl && (
@@ -1107,19 +1185,46 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                             variant="outline"
                             size="sm"
                             className="h-7 px-2.5 text-xs"
-                            onClick={() =>
-                              void SystemService.OpenExternalURL(updateResult.releaseUrl).catch(
-                                (err) => toast.error(String(err)),
-                              )
-                            }
+                            onClick={() => openExternalUrl(updateResult.releaseUrl)}
                           >
                             前往 GitHub
                           </Button>
                         )}
                       </div>
                     </div>
+
+                    {downloadingUpdate && downloadProgress && (
+                      <div className="space-y-1.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+                          <div
+                            className="h-full bg-secondary transition-[width] duration-150"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular-nums">
+                          <span>
+                            {formatBytesMB(downloadProgress.downloaded)}
+                            {downloadProgress.total > 0
+                              ? ` / ${formatBytesMB(downloadProgress.total)}`
+                              : ""}
+                          </span>
+                          <span>{downloadProgress.percent}%</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {updateResult.assetName.toLowerCase().endsWith(".apk")
+                        ? "Android 首次更新需在系统设置中允许「安装未知应用」，授权返回后点击「立即安装」即可。"
+                        : updateResult.isPortable
+                          ? "便携版将下载 ZIP 压缩包并在完成后打开所在目录，请解压覆盖原程序。"
+                          : "MSI 将自动关闭当前窗口、保留个人数据并原地覆盖升级，完成后自动重启 Magpie。"}
+                    </p>
+
                     {updateResult.notes && (
-                      <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                      <p className="max-h-28 overflow-y-auto border-t border-border/70 pt-2.5 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
                         {updateResult.notes}
                       </p>
                     )}

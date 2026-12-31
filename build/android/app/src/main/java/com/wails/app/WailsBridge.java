@@ -1455,4 +1455,76 @@ public class WailsBridge {
     private void dialogCallback(int callbackID, int buttonIndex) {
         if (initialized) nativeDialogCallback(callbackID, buttonIndex);
     }
+
+    /**
+     * Launch the Android system package installer for a downloaded APK file.
+     * Stages the APK inside cacheDir/updates so FileProvider can grant read URI
+     * permission cleanly. Returns "ok", "permission_required", or "error:<msg>".
+     */
+    public String installApk(final String apkPath) {
+        try {
+            if (apkPath == null || apkPath.trim().isEmpty()) {
+                return "error:安装包路径为空";
+            }
+            java.io.File src = new java.io.File(apkPath);
+            if (!src.exists() || !src.isFile()) {
+                return "error:未找到安装包文件";
+            }
+
+            java.io.File updatesDir = new java.io.File(activity.getCacheDir(), "updates");
+            if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                return "error:无法创建更新缓存目录";
+            }
+
+            java.io.File target = src;
+            String updatesCanon = updatesDir.getCanonicalPath() + java.io.File.separator;
+            if (!src.getCanonicalPath().startsWith(updatesCanon)) {
+                target = new java.io.File(updatesDir, src.getName());
+                try (java.io.InputStream in = new java.io.FileInputStream(src);
+                     java.io.OutputStream out = new java.io.FileOutputStream(target)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && !activity.getPackageManager().canRequestPackageInstalls()) {
+                mainHandler.post(() -> {
+                    try {
+                        Intent permIntent = new Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + activity.getPackageName()));
+                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        activity.startActivity(permIntent);
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to open unknown app sources settings", e);
+                    }
+                });
+                return "permission_required";
+            }
+
+            final Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
+                    activity,
+                    activity.getPackageName() + ".fileprovider",
+                    target);
+
+            mainHandler.post(() -> {
+                try {
+                    Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                    installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivity(installIntent);
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to launch APK installer", e);
+                }
+            });
+            return "ok";
+        } catch (Exception e) {
+            Log.e(TAG, "installApk failed", e);
+            return "error:" + (e.getMessage() != null ? e.getMessage() : "安装失败");
+        }
+    }
 }
