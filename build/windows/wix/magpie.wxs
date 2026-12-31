@@ -19,7 +19,6 @@
     <Property Id="ARPPRODUCTICON" Value="MagpieIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/wusongzhou/magpie" />
     <Property Id="ARPHELPLINK" Value="https://github.com/wusongzhou/magpie/releases" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
     <!-- Remember custom install directory across upgrades -->
     <Property Id="INSTALLFOLDER">
