@@ -47,8 +47,10 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install Wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+      - name: Install Wails v3 CLI & WiX Toolset
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          dotnet tool install --global wix --version 5.0.2
 
       - name: Build Frontend
         working-directory: frontend
@@ -83,13 +85,30 @@ jobs:
           go build -tags production -trimpath -ldflags="-w -s -H windowsgui -X magpie/internal/app.AppVersion=$tag" -o dist/magpie.exe .
           Remove-Item -Force -ErrorAction SilentlyContinue wails_windows_amd64.syso
 
-      - name: Package Release Archive & Checksums
+      - name: Package MSI Installer, Portable Archive & Checksums
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
+          $v = "${{ steps.ver.outputs.clean }}"
+          $parts = $v.Split("-")[0].Split(".")
+          $msiVer = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+
+          $msiName = "magpie-$tag-windows-amd64.msi"
+          wix build build/windows/wix/magpie.wxs `
+            -arch x64 `
+            -d "Version=$msiVer" `
+            -d "BinPath=dist/magpie.exe" `
+            -d "IconPath=build/windows/icon.ico" `
+            -o "dist/$msiName"
+
           $zipName = "magpie-$tag-windows-amd64.zip"
           Compress-Archive -Path dist/magpie.exe -DestinationPath "dist/$zipName" -Force
-          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zipName" | Set-Content "dist/SHA256SUMS.txt" -Encoding ASCII
+
+          $msiHash = (Get-FileHash "dist/$msiName" -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$msiHash  $msiName",
+            "$zipHash  $zipName"
+          ) | Set-Content "dist/SHA256SUMS.txt" -Encoding ASCII
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -98,5 +117,6 @@ jobs:
           name: Magpie ${{ steps.ver.outputs.tag }}
           generate_release_notes: true
           files: |
+            dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.msi
             dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.zip
             dist/SHA256SUMS.txt

@@ -1,0 +1,62 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Magpie"
+    Manufacturer="Magpie"
+    Version="$(var.Version)"
+    UpgradeCode="7A9B4C2D-8E1F-4B5A-9C3D-6E2F1A8B7C4E"
+    Scope="perMachine">
+
+    <MajorUpgrade
+      Schedule="afterInstallInitialize"
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of Magpie is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="MagpieIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="MagpieIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Magpie" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Magpie" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="Magpie" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="3F6E9A1B-4D2C-4E8A-8F1B-9C2D5E7A6B3F">
+        <File Id="MagpieExe" Source="$(var.BinPath)" KeyPath="yes" />
+      </Component>
+
+      <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="8C1D2E3F-4A5B-4C6D-9E7F-1A2B3C4D5E6F">
+        <Shortcut
+          Id="ApplicationStartMenuShortcut"
+          Name="Magpie"
+          Description="Personal Media Metadata Manager"
+          Target="[INSTALLFOLDER]magpie.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="MagpieIcon.ico" />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Magpie" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="5B4A3C2D-1E9F-4A8B-8C7D-6E5F4A3B2C1D">
+        <Shortcut
+          Id="ApplicationDesktopShortcut"
+          Name="Magpie"
+          Description="Personal Media Metadata Manager"
+          Target="[INSTALLFOLDER]magpie.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="MagpieIcon.ico" />
+        <RegistryValue Root="HKCU" Key="Software\Magpie" Name="desktop_shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

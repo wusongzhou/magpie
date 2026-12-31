@@ -50,6 +50,29 @@ func resolveDataDir() string {
 	if envDir := os.Getenv("MAGPIE_DATA_DIR"); envDir != "" {
 		return envDir
 	}
+	// Preserve dev workspace ./data if it already exists.
+	if st, err := os.Stat(filepath.Join(".", "data")); err == nil && st.IsDir() {
+		return filepath.Join(".", "data")
+	}
+	// Portable mode next to magpie.exe when portable.flag or data/ exists.
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		if _, err := os.Stat(filepath.Join(exeDir, "portable.flag")); err == nil {
+			return filepath.Join(exeDir, "data")
+		}
+		if st, err := os.Stat(filepath.Join(exeDir, "data")); err == nil && st.IsDir() {
+			return filepath.Join(exeDir, "data")
+		}
+	}
+	// Default for MSI / Program Files installations: per-user AppData (writable & survives MSI upgrades).
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			return filepath.Join(localAppData, "Magpie", "data")
+		}
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		return filepath.Join(cfgDir, "Magpie", "data")
+	}
 	return filepath.Join(".", "data")
 }
 
