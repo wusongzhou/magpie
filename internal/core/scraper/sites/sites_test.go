@@ -10,11 +10,20 @@ import (
 )
 
 type mockHTTPClient struct {
-	responses map[string]*scraper.HTTPResponse
+	responses     map[string]*scraper.HTTPResponse
+	postResponses map[string]*scraper.HTTPResponse
 }
 
 func (m *mockHTTPClient) Get(_ context.Context, rawURL string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
 	if resp, ok := m.responses[rawURL]; ok {
+		return resp, nil
+	}
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
+func (m *mockHTTPClient) PostForm(_ context.Context, rawURL string, data map[string]string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	key := rawURL + "|sn=" + data["sn"]
+	if resp, ok := m.postResponses[key]; ok {
 		return resp, nil
 	}
 	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
@@ -182,5 +191,57 @@ func TestJavDBFetchAndLoginRejection(t *testing.T) {
 	_, err = site.Fetch(context.Background(), client, "LOCK-001", scraper.FetchOptions{})
 	if !errors.Is(err, scraper.ErrLoginRequired) {
 		t.Fatalf("expected ErrLoginRequired, got %v", err)
+	}
+}
+
+const jav321DetailHTML = `
+<html><body>
+<div class="panel-heading"><h3>FANZA Sample Title</h3></div>
+<div class="panel-body">
+  <img src="https://pics.dmm.co.jp//digital/video/ssis00001/ssis00001ps.jpg" />
+  <div class="col-md-9">
+    <b>出演者</b>: <a href="/star/1">Actor 321</a><br/>
+    <b>ジャンル</b>: <a href="/genre/1">単体作品</a> <a href="/genre/2">4K</a><br/>
+    <b>品番</b>: SSIS-001<br/>
+    <b>配信開始日</b>: 2024-03-15<br/>
+    <b>収録時間</b>: 120 minutes<br/>
+    <b>メーカー</b>: <a href="/company/1">S1 NO.1 STYLE</a><br/>
+    <b>シリーズ</b>: <a href="/series/1">Best Series</a><br/>
+  </div>
+  <div class="row"><div class="col-md-12">这是一段来自 FANZA 的完整剧情简介。</div></div>
+</div>
+<a href="/snapshot/1"><img src="https://pics.dmm.co.jp//digital/video/ssis00001/ssis00001pl.jpg" /></a>
+<a href="/snapshot/2"><img src="https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001jp-1.jpg" /></a>
+<ul class="dropdown-menu"><li><a href="/video/ssis00001">Link</a></li></ul>
+</body></html>
+`
+
+func TestJav321FetchWithPlot(t *testing.T) {
+	site := NewJav321Site()
+	client := &mockHTTPClient{
+		postResponses: map[string]*scraper.HTTPResponse{
+			"https://www.jav321.com/search|sn=SSIS-001": {
+				StatusCode: 200,
+				Body:       []byte(jav321DetailHTML),
+				FinalURL:   "https://www.jav321.com/video/ssis00001",
+			},
+		},
+	}
+
+	meta, err := site.Fetch(context.Background(), client, "SSIS-001", scraper.FetchOptions{})
+	if err != nil {
+		t.Fatalf("jav321 fetch failed: %v", err)
+	}
+	if meta.Title != "FANZA Sample Title" || meta.Plot != "这是一段来自 FANZA 的完整剧情简介。" {
+		t.Fatalf("unexpected jav321 title/plot: %+v", meta)
+	}
+	if meta.Studio != "S1 NO.1 STYLE" || meta.Runtime != 120 || len(meta.Actors) != 1 || len(meta.Tags) != 2 {
+		t.Fatalf("unexpected jav321 fields: %+v", meta)
+	}
+	if len(meta.PosterURLs) != 1 || meta.PosterURLs[0] != "https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001ps.jpg" {
+		t.Fatalf("unexpected cleaned poster url: %+v", meta.PosterURLs)
+	}
+	if len(meta.ThumbURLs) != 1 || len(meta.Extrafanart) != 1 {
+		t.Fatalf("unexpected thumb/extrafanart: thumbs=%+v stills=%+v", meta.ThumbURLs, meta.Extrafanart)
 	}
 }

@@ -36,11 +36,19 @@ type WatermarkConfig struct {
 	Scale    float64 `toml:"scale" json:"scale"`
 }
 
+type MediaServerConfig struct {
+	Type             string `toml:"type" json:"type"`
+	URL              string `toml:"url" json:"url"`
+	APIKey           string `toml:"api_key" json:"apiKey"`
+	NotifyOnOrganize bool   `toml:"notify_on_organize" json:"notifyOnOrganize"`
+}
+
 type Config struct {
-	App       AppConfig       `toml:"app" json:"app"`
-	Network   NetworkConfig   `toml:"network" json:"network"`
-	Scraping  ScrapingConfig  `toml:"scraping" json:"scraping"`
-	Watermark WatermarkConfig `toml:"watermark" json:"watermark"`
+	App         AppConfig         `toml:"app" json:"app"`
+	Network     NetworkConfig     `toml:"network" json:"network"`
+	Scraping    ScrapingConfig    `toml:"scraping" json:"scraping"`
+	Watermark   WatermarkConfig   `toml:"watermark" json:"watermark"`
+	MediaServer MediaServerConfig `toml:"media_server" json:"mediaServer"`
 }
 
 func DefaultConfig() Config {
@@ -54,7 +62,7 @@ func DefaultConfig() Config {
 			TimeoutSeconds: 30,
 		},
 		Scraping: ScrapingConfig{
-			SiteOrder:         []string{"javdb", "javbus"},
+			SiteOrder:         []string{"javdb", "javbus", "jav321"},
 			FieldPriority:     map[string][]string{},
 			SiteCookies:       map[string]string{},
 			SiteMirrors:       map[string]string{},
@@ -64,6 +72,12 @@ func DefaultConfig() Config {
 			Enabled:  false,
 			Position: "top-left",
 			Scale:    0.08,
+		},
+		MediaServer: MediaServerConfig{
+			Type:             "",
+			URL:              "",
+			APIKey:           "",
+			NotifyOnOrganize: false,
 		},
 	}
 }
@@ -76,7 +90,7 @@ func normalize(cfg *Config) {
 		cfg.Network.TimeoutSeconds = 30
 	}
 	if cfg.Scraping.SiteOrder == nil {
-		cfg.Scraping.SiteOrder = []string{"javdb", "javbus"}
+		cfg.Scraping.SiteOrder = []string{"javdb", "javbus", "jav321"}
 	}
 	if cfg.Scraping.FieldPriority == nil {
 		cfg.Scraping.FieldPriority = map[string][]string{}

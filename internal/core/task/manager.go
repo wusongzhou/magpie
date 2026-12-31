@@ -10,9 +10,11 @@ import (
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/actor"
 	"magpie/internal/core/aggregate"
 	"magpie/internal/core/config"
 	"magpie/internal/core/library"
+	"magpie/internal/core/mediaserver"
 	"magpie/internal/core/organize"
 	"magpie/internal/core/parsing"
 	"magpie/internal/core/resource"
@@ -400,6 +402,15 @@ func (m *Manager) runOrganize(ctx context.Context, t *model.Task) {
 	errStr := strings.Join(errs, "; ")
 	m.updateTask(t, StatusSucceeded, 100, msg, errStr)
 	m.emitEvent("library:updated", "organize")
+
+	if cfg.MediaServer.NotifyOnOrganize {
+		msClient := mediaserver.NewClient(cfg.MediaServer)
+		if msClient.Enabled() {
+			go func() {
+				_ = msClient.RefreshLibrary(context.Background())
+			}()
+		}
+	}
 }
 
 func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
@@ -522,6 +533,11 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		}
 	}
 	aggregate.ApplyAuto(&meta, agg, newFetched)
+	if len(meta.Actors) > 0 {
+		if synced, syncErr := actor.SyncFromNames(m.db, meta.Actors); syncErr == nil {
+			meta.Actors = synced
+		}
+	}
 
 	m.updateTask(t, StatusRunning, 85, fmt.Sprintf("正在下载 %s 封面与资源...", number), "")
 	m.downloadConfiguredResources(ctx, client, &meta, cfg.Scraping.DownloadResources, urlReferer)

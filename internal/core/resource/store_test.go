@@ -28,6 +28,10 @@ func (f *fakeImageClient) Get(_ context.Context, rawURL string, headers map[stri
 	}, nil
 }
 
+func (f *fakeImageClient) PostForm(_ context.Context, rawURL string, _ map[string]string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
 func TestAssetHandlerSecurityAndRouting(t *testing.T) {
 	tmpDir := t.TempDir()
 	store, err := NewStore(tmpDir, nil)

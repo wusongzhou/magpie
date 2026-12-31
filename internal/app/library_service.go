@@ -91,6 +91,7 @@ type LibraryService struct {
 	taskMgr   *task.Manager
 	watcher   *library.Watcher
 	organizer *organize.Organizer
+	pickDir   func() (string, error)
 }
 
 func NewLibraryService(db *gorm.DB, taskMgr *task.Manager, watcher *library.Watcher, organizer *organize.Organizer) *LibraryService {
@@ -100,6 +101,19 @@ func NewLibraryService(db *gorm.DB, taskMgr *task.Manager, watcher *library.Watc
 		watcher:   watcher,
 		organizer: organizer,
 	}
+}
+
+func SetLibraryDirectoryPicker(s *LibraryService, fn func() (string, error)) {
+	if s != nil {
+		s.pickDir = fn
+	}
+}
+
+func (s *LibraryService) PickDirectory() (string, error) {
+	if s.pickDir == nil {
+		return "", fmt.Errorf("目录选择器未初始化")
+	}
+	return s.pickDir()
 }
 
 func toLibraryItem(l model.Library, fileCount int64) LibraryItem {

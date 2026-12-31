@@ -258,6 +258,72 @@ func FirstLocalURL(urls []string, lookup map[string]string) string {
 	return ""
 }
 
+type CleanupResult struct {
+	RemovedCount int   `json:"removedCount"`
+	ReclaimedBytes int64 `json:"reclaimedBytes"`
+}
+
+// CleanupUnused removes Resource rows and disk files no longer referenced by any Metadata or Actor.
+func (s *Store) CleanupUnused() (CleanupResult, error) {
+	var res CleanupResult
+	if s == nil || s.db == nil {
+		return res, nil
+	}
+
+	referenced := make(map[string]struct{})
+
+	var metas []model.Metadata
+	if err := s.db.Select("poster_urls, thumb_urls, extrafanart").Find(&metas).Error; err != nil {
+		return res, err
+	}
+	for _, m := range metas {
+		for _, u := range m.PosterURLs {
+			referenced[u] = struct{}{}
+		}
+		for _, u := range m.ThumbURLs {
+			referenced[u] = struct{}{}
+		}
+		for _, stills := range m.Extrafanart {
+			for _, u := range stills {
+				referenced[u] = struct{}{}
+			}
+		}
+	}
+
+	var actors []model.Actor
+	if err := s.db.Select("image_urls").Find(&actors).Error; err != nil {
+		return res, err
+	}
+	for _, a := range actors {
+		for _, u := range a.ImageURLs {
+			referenced[u] = struct{}{}
+		}
+	}
+
+	var allResources []model.Resource
+	if err := s.db.Find(&allResources).Error; err != nil {
+		return res, err
+	}
+
+	for _, r := range allResources {
+		if _, inUse := referenced[r.URL]; inUse {
+			continue
+		}
+		if r.LocalPath != "" {
+			if abs, err := s.ResolveSafePath(r.LocalPath); err == nil {
+				if info, sErr := os.Stat(abs); sErr == nil {
+					res.ReclaimedBytes += info.Size()
+				}
+				_ = os.Remove(abs)
+			}
+		}
+		if err := s.db.Delete(&model.Resource{}, r.ID).Error; err == nil {
+			res.RemovedCount++
+		}
+	}
+	return res, nil
+}
+
 // NewAssetHandler wraps a Wails AssetHandler so requests under /resources/
 // serve local files directly from Store.BaseDir while all other paths delegate to next.
 func NewAssetHandler(next http.Handler, store *Store) http.Handler {

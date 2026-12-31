@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"embed"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -17,9 +18,11 @@ import (
 	"magpie/internal/app"
 	"magpie/internal/core/config"
 	"magpie/internal/core/db"
+	"magpie/internal/core/feed"
 	"magpie/internal/core/library"
 	"magpie/internal/core/organize"
 	"magpie/internal/core/resource"
+	"magpie/internal/core/scheduler"
 	"magpie/internal/core/scraper"
 	"magpie/internal/core/scraper/sites"
 	"magpie/internal/core/task"
@@ -74,8 +77,9 @@ func main() {
 	}
 
 	settingsSvc := app.NewSettingsService(cfg, cfgPath)
-	systemSvc := app.NewSystemService(gormDB, absDataDir, dbPath)
+	systemSvc := app.NewSystemService(gormDB, resStore, absDataDir, dbPath)
 	metadataSvc := app.NewMetadataService(gormDB, resStore)
+	actorSvc := app.NewActorService(gormDB, resStore)
 	taskSvc := app.NewTaskService(gormDB)
 
 	registry := scraper.NewRegistry(sites.All()...)
@@ -94,6 +98,49 @@ func main() {
 
 	watcher := library.NewWatcher(gormDB, scanner, 2*time.Second)
 
+	feedPoller := feed.NewPoller(gormDB, taskMgr.EnqueueScrape)
+	feedSvc := app.NewFeedService(gormDB, feedPoller, settingsSvc.GetConfig, scraper.NewTLSClient)
+
+	sched := scheduler.New(gormDB, map[string]scheduler.ActionFunc{
+		scheduler.KindFeedFetchAll: func(ctx context.Context) (string, error) {
+			var feeds []model.Feed
+			if err := gormDB.Where("enabled = ?", true).Find(&feeds).Error; err != nil {
+				return "", err
+			}
+			cfg := settingsSvc.GetConfig()
+			client, err := scraper.NewTLSClient(cfg.Network.ProxyURL, cfg.Network.TimeoutSeconds)
+			if err != nil {
+				return "", err
+			}
+			newCnt, scrapeCnt := 0, 0
+			for i := range feeds {
+				if r, fErr := feedPoller.FetchFeed(ctx, &feeds[i], client); fErr == nil && r != nil {
+					newCnt += r.NewItems
+					scrapeCnt += r.QueuedScrape
+				}
+			}
+			return fmt.Sprintf("拉取 %d 个源：新增 %d，入队刮削 %d", len(feeds), newCnt, scrapeCnt), nil
+		},
+		scheduler.KindLibraryScanAll: func(_ context.Context) (string, error) {
+			var libs []model.Library
+			if err := gormDB.Find(&libs).Error; err != nil {
+				return "", err
+			}
+			for _, l := range libs {
+				_, _ = taskMgr.EnqueueScan(l.ID)
+			}
+			return fmt.Sprintf("已入队扫描 %d 个媒体库", len(libs)), nil
+		},
+		scheduler.KindCleanupResources: func(_ context.Context) (string, error) {
+			r, err := resStore.CleanupUnused()
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("清理 %d 个未引用资源（释放 %.2f MB）", r.RemovedCount, float64(r.ReclaimedBytes)/(1024*1024)), nil
+		},
+	})
+	scheduleSvc := app.NewScheduleService(gormDB, sched)
+
 	librarySvc := app.NewLibraryService(gormDB, taskMgr, watcher, organizer)
 	scrapeSvc := app.NewScrapeService(gormDB, registry, taskMgr, metadataSvc, settingsSvc.GetConfig)
 
@@ -103,6 +150,9 @@ func main() {
 		Services: []application.Service{
 			application.NewService(systemSvc),
 			application.NewService(metadataSvc),
+			application.NewService(actorSvc),
+			application.NewService(feedSvc),
+			application.NewService(scheduleSvc),
 			application.NewService(scrapeSvc),
 			application.NewService(librarySvc),
 			application.NewService(taskSvc),
@@ -140,8 +190,12 @@ func main() {
 	if err := watcher.Start(workerCtx); err != nil {
 		log.Printf("start library watcher warning: %v", err)
 	}
+	if err := sched.Start(workerCtx); err != nil {
+		log.Printf("start scheduler warning: %v", err)
+	}
 	defer func() {
 		cancelWorkers()
+		sched.Stop()
 		watcher.Stop()
 		taskMgr.Wait()
 	}()
@@ -153,6 +207,15 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		URL:       "/",
+	})
+
+	app.SetLibraryDirectoryPicker(librarySvc, func() (string, error) {
+		return wailsApp.Dialog.OpenFile().
+			AttachToWindow(mainWindow).
+			CanChooseDirectories(true).
+			CanChooseFiles(false).
+			SetTitle("选择媒体库目录").
+			PromptForSingleSelection()
 	})
 
 	var isQuitting atomic.Bool

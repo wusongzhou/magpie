@@ -27,6 +27,13 @@ func (s *stubHTTPClient) Get(_ context.Context, rawURL string, _ map[string]stri
 	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
 }
 
+func (s *stubHTTPClient) PostForm(_ context.Context, rawURL string, _ map[string]string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	if r, ok := s.responses[rawURL]; ok {
+		return r, nil
+	}
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
 func TestManagerScrapeEndToEnd(t *testing.T) {
 	tmpDir := t.TempDir()
 	gormDB, err := db.Open(filepath.Join(tmpDir, "magpie.db"))

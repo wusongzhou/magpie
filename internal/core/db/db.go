@@ -48,6 +48,9 @@ func Open(dbPath string) (*gorm.DB, error) {
 		&model.ActorAlias{},
 		&model.UserTag{},
 		&model.MetadataUserTag{},
+		&model.Feed{},
+		&model.FeedItem{},
+		&model.Schedule{},
 	); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("auto migrate: %w", err)

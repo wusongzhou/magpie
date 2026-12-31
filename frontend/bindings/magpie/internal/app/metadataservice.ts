@@ -31,11 +31,23 @@ export function List(req: $models.MetadataListRequest): $CancellablePromise<$mod
     return $Call.ByID(66596854, req);
 }
 
+export function ListUserTags(): $CancellablePromise<$models.UserTagStat[] | null> {
+    return $Call.ByID(3635386196);
+}
+
 /**
  * SetLockedFields replaces the field lock set on a metadata entry.
  */
 export function SetLockedFields(id: number, lockedFields: string[] | null): $CancellablePromise<$models.MetadataDetail | null> {
     return $Call.ByID(1385409769, id, lockedFields);
+}
+
+export function SetUserTags(id: number, tags: string[] | null): $CancellablePromise<$models.MetadataDetail | null> {
+    return $Call.ByID(2380997464, id, tags);
+}
+
+export function ToggleFavorite(id: number): $CancellablePromise<boolean> {
+    return $Call.ByID(3836956622, id);
 }
 
 /**

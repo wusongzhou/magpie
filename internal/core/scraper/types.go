@@ -10,6 +10,7 @@ import (
 const (
 	SiteJavDB  = "javdb"
 	SiteJavBus = "javbus"
+	SiteJav321 = "jav321"
 )
 
 var (
@@ -60,9 +61,10 @@ type HTTPResponse struct {
 	Headers    http.Header
 }
 
-// HTTPClient abstracts HTTP GET so scrapers and resource downloaders are fully testable offline.
+// HTTPClient abstracts HTTP GET/POST so scrapers and resource downloaders are fully testable offline.
 type HTTPClient interface {
 	Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error)
+	PostForm(ctx context.Context, rawURL string, data map[string]string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error)
 }
 
 // Site defines a metadata scraping source.

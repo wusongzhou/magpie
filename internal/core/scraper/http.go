@@ -100,6 +100,71 @@ func (c *tlsHTTPClient) Get(ctx context.Context, rawURL string, headers map[stri
 	}, nil
 }
 
+func (c *tlsHTTPClient) PostForm(ctx context.Context, rawURL string, data map[string]string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	vals := url.Values{}
+	for k, v := range data {
+		vals.Set(k, v)
+	}
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, rawURL, strings.NewReader(vals.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("build post request: %w", err)
+	}
+
+	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept-Language", "ja,zh-CN;q=0.9,en;q=0.8")
+
+	for k, v := range headers {
+		if strings.TrimSpace(v) != "" {
+			req.Header.Set(k, v)
+		}
+	}
+
+	if len(cookies) > 0 {
+		parts := make([]string, 0, len(cookies))
+		for k, v := range cookies {
+			k = strings.TrimSpace(k)
+			if k != "" {
+				parts = append(parts, k+"="+v)
+			}
+		}
+		if len(parts) > 0 {
+			req.Header.Set("Cookie", strings.Join(parts, "; "))
+		}
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http post %s: %w", rawURL, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read post response %s: %w", rawURL, err)
+	}
+
+	stdHeaders := make(http.Header, len(resp.Header))
+	for k, vals := range resp.Header {
+		cp := make([]string, len(vals))
+		copy(cp, vals)
+		stdHeaders[k] = cp
+	}
+
+	finalURL := rawURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+
+	return &HTTPResponse{
+		StatusCode: resp.StatusCode,
+		Body:       body,
+		FinalURL:   finalURL,
+		Headers:    stdHeaders,
+	}, nil
+}
+
 // ParseCookieString parses a browser "k1=v1; k2=v2" cookie header into a map.
 func ParseCookieString(raw string) map[string]string {
 	out := map[string]string{}

@@ -7,5 +7,6 @@ func All() []scraper.Site {
 	return []scraper.Site{
 		NewJavDBSite(),
 		NewJavBusSite(),
+		NewJav321Site(),
 	}
 }

@@ -1,10 +1,15 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"runtime"
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/config"
+	"magpie/internal/core/mediaserver"
+	"magpie/internal/core/resource"
 	"magpie/internal/model"
 )
 
@@ -20,25 +25,27 @@ type AppInfo struct {
 }
 
 type DashboardStats struct {
-	MetadataCount   int64 `json:"metadataCount"`
-	MediaFileCount  int64 `json:"mediaFileCount"`
-	LibraryCount    int64 `json:"libraryCount"`
-	TaskCount       int64 `json:"taskCount"`
-	ResourceCount   int64 `json:"resourceCount"`
-	UnlinkedFiles   int64 `json:"unlinkedFiles"`
+	MetadataCount  int64 `json:"metadataCount"`
+	MediaFileCount int64 `json:"mediaFileCount"`
+	LibraryCount   int64 `json:"libraryCount"`
+	TaskCount      int64 `json:"taskCount"`
+	ResourceCount  int64 `json:"resourceCount"`
+	UnlinkedFiles  int64 `json:"unlinkedFiles"`
 }
 
 type SystemService struct {
-	db      *gorm.DB
-	dataDir string
-	dbPath  string
+	db       *gorm.DB
+	resStore *resource.Store
+	dataDir  string
+	dbPath   string
 }
 
-func NewSystemService(db *gorm.DB, dataDir string, dbPath string) *SystemService {
+func NewSystemService(db *gorm.DB, resStore *resource.Store, dataDir string, dbPath string) *SystemService {
 	return &SystemService{
-		db:      db,
-		dataDir: dataDir,
-		dbPath:  dbPath,
+		db:       db,
+		resStore: resStore,
+		dataDir:  dataDir,
+		dbPath:   dbPath,
 	}
 }
 
@@ -74,4 +81,23 @@ func (s *SystemService) GetDashboardStats() (DashboardStats, error) {
 		return stats, err
 	}
 	return stats, nil
+}
+
+func (s *SystemService) CleanupUnusedResources() (resource.CleanupResult, error) {
+	if s.resStore == nil {
+		return resource.CleanupResult{}, nil
+	}
+	return s.resStore.CleanupUnused()
+}
+
+func (s *SystemService) TestMediaServer(cfg config.MediaServerConfig) (string, error) {
+	client := mediaserver.NewClient(cfg)
+	info, err := client.TestConnection(context.Background())
+	if err != nil {
+		return "", err
+	}
+	if info.ServerName != "" {
+		return fmt.Sprintf("%s %s", info.ServerName, info.Version), nil
+	}
+	return "连接成功", nil
 }

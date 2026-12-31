@@ -4,6 +4,7 @@
 export type {
     AppConfig,
     Config,
+    MediaServerConfig,
     NetworkConfig,
     ScrapingConfig,
     WatermarkConfig

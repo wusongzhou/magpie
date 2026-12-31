@@ -11,6 +11,14 @@ export interface Config {
     "network": NetworkConfig;
     "scraping": ScrapingConfig;
     "watermark": WatermarkConfig;
+    "mediaServer": MediaServerConfig;
+}
+
+export interface MediaServerConfig {
+    "type": string;
+    "url": string;
+    "apiKey": string;
+    "notifyOnOrganize": boolean;
 }
 
 export interface NetworkConfig {

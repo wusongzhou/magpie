@@ -38,8 +38,9 @@ func TestServicesEndToEnd(t *testing.T) {
 		t.Fatalf("resource.NewStore failed: %v", err)
 	}
 
-	sysSvc := NewSystemService(gormDB, tmpDir, dbPath)
+	sysSvc := NewSystemService(gormDB, resStore, tmpDir, dbPath)
 	metaSvc := NewMetadataService(gormDB, resStore)
+	actorSvc := NewActorService(gormDB, resStore)
 	settingsSvc := NewSettingsService(cfg, cfgPath)
 	reg := scraper.NewRegistry(sites.All()...)
 	org := organize.NewOrganizer(gormDB, resStore, tmpDir)
@@ -47,8 +48,8 @@ func TestServicesEndToEnd(t *testing.T) {
 	libSvc := NewLibraryService(gormDB, taskMgr, nil, org)
 	scrapeSvc := NewScrapeService(gormDB, reg, taskMgr, metaSvc, settingsSvc.GetConfig)
 
-	if len(scrapeSvc.ListSites()) != 2 {
-		t.Fatalf("expected 2 built-in sites, got %d", len(scrapeSvc.ListSites()))
+	if len(scrapeSvc.ListSites()) != 3 {
+		t.Fatalf("expected 3 built-in sites, got %d", len(scrapeSvc.ListSites()))
 	}
 
 	info := sysSvc.GetAppInfo()
@@ -64,10 +65,12 @@ func TestServicesEndToEnd(t *testing.T) {
 		t.Fatalf("expected duplicate case-insensitive stub to fail")
 	}
 
-	// UpdateFields auto-locks edited fields.
+	// UpdateFields auto-locks edited fields and syncs Actor entities.
+	actors := []string{"Alice", "Alice Alias"}
 	updatedDetail, err := metaSvc.UpdateFields(created.ID, UpdateMetadataRequest{
 		Title:  strPtr("手动修订标题"),
 		Studio: strPtr("Prestige"),
+		Actors: &actors,
 	})
 	if err != nil {
 		t.Fatalf("UpdateFields failed: %v", err)
@@ -75,8 +78,31 @@ func TestServicesEndToEnd(t *testing.T) {
 	if updatedDetail.Item.Title != "手动修订标题" || updatedDetail.Item.FieldSources[aggregate.FieldTitle] != "manual" {
 		t.Fatalf("unexpected updated item: %+v", updatedDetail.Item)
 	}
-	if len(updatedDetail.Item.LockedFields) != 2 {
-		t.Fatalf("expected 2 auto-locked fields, got %+v", updatedDetail.Item.LockedFields)
+	if len(updatedDetail.Item.LockedFields) != 3 {
+		t.Fatalf("expected 3 auto-locked fields, got %+v", updatedDetail.Item.LockedFields)
+	}
+
+	// Favorite & UserTags round-trip.
+	fav, err := metaSvc.ToggleFavorite(created.ID)
+	if err != nil || !fav {
+		t.Fatalf("ToggleFavorite failed: err=%v fav=%v", err, fav)
+	}
+	tagged, err := metaSvc.SetUserTags(created.ID, []string{"收藏", "精选"})
+	if err != nil || !tagged.Item.IsFavorite || len(tagged.Item.UserTags) != 2 {
+		t.Fatalf("SetUserTags failed: err=%v tags=%+v", err, tagged.Item.UserTags)
+	}
+
+	// ActorService Merge rewrites Metadata.Actors cleanly.
+	actorList, err := actorSvc.List("")
+	if err != nil || len(actorList) != 2 {
+		t.Fatalf("expected 2 synced actors, got %d (%v)", len(actorList), err)
+	}
+	if _, err := actorSvc.Merge(actorList[1].ID, actorList[0].ID); err != nil {
+		t.Fatalf("ActorService.Merge failed: %v", err)
+	}
+	afterMerge, _ := actorSvc.List("")
+	if len(afterMerge) != 1 || len(afterMerge[0].Aliases) != 1 {
+		t.Fatalf("expected 1 merged actor with 1 alias, got %+v", afterMerge)
 	}
 
 	// SetLockedFields replaces lock set.

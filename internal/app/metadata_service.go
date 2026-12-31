@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/actor"
 	"magpie/internal/core/aggregate"
 	"magpie/internal/core/parsing"
 	"magpie/internal/core/resource"
@@ -16,11 +17,21 @@ import (
 	"magpie/internal/model"
 )
 
+const FavoriteTagName = "收藏"
+
 type MetadataListRequest struct {
-	Keyword     string `json:"keyword"`
-	ContentType string `json:"contentType"`
-	Page        int    `json:"page"`
-	PageSize    int    `json:"pageSize"`
+	Keyword      string `json:"keyword"`
+	ContentType  string `json:"contentType"`
+	UserTag      string `json:"userTag"`
+	OnlyFavorite bool   `json:"onlyFavorite"`
+	SortBy       string `json:"sortBy"`
+	Page         int    `json:"page"`
+	PageSize     int    `json:"pageSize"`
+}
+
+type UserTagStat struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
 }
 
 type MetadataItem struct {
@@ -38,6 +49,8 @@ type MetadataItem struct {
 	Director       string            `json:"director"`
 	Actors         []string          `json:"actors"`
 	Tags           []string          `json:"tags"`
+	UserTags       []string          `json:"userTags"`
+	IsFavorite     bool              `json:"isFavorite"`
 	PosterURLs     []string          `json:"posterUrls"`
 	ThumbURLs      []string          `json:"thumbUrls"`
 	PosterLocalURL string            `json:"posterLocalUrl"`
@@ -108,7 +121,7 @@ func NewMetadataService(db *gorm.DB, resStore *resource.Store) *MetadataService 
 	}
 }
 
-func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]string) MetadataItem {
+func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]string, userTags []string) MetadataItem {
 	actors := m.Actors
 	if actors == nil {
 		actors = []string{}
@@ -116,6 +129,16 @@ func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]stri
 	tags := m.Tags
 	if tags == nil {
 		tags = []string{}
+	}
+	if userTags == nil {
+		userTags = []string{}
+	}
+	isFav := false
+	for _, ut := range userTags {
+		if ut == FavoriteTagName {
+			isFav = true
+			break
+		}
 	}
 	posters := m.PosterURLs
 	if posters == nil {
@@ -148,6 +171,8 @@ func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]stri
 		Director:       m.Director,
 		Actors:         actors,
 		Tags:           tags,
+		UserTags:       userTags,
+		IsFavorite:     isFav,
 		PosterURLs:     posters,
 		ThumbURLs:      thumbs,
 		PosterLocalURL: resource.FirstLocalURL(posters, resLookup),
@@ -158,6 +183,28 @@ func toMetadataItem(m model.Metadata, fileCount int64, resLookup map[string]stri
 		CreatedAt:      m.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:      m.UpdatedAt.Format(time.RFC3339),
 	}
+}
+
+func (s *MetadataService) loadUserTagsForIDs(ids []uint) map[uint][]string {
+	out := make(map[uint][]string, len(ids))
+	if len(ids) == 0 {
+		return out
+	}
+	type row struct {
+		MetadataID uint
+		Name       string
+	}
+	var rows []row
+	_ = s.db.Table("metadata_user_tags").
+		Select("metadata_user_tags.metadata_id, user_tags.name").
+		Joins("JOIN user_tags ON user_tags.id = metadata_user_tags.user_tag_id").
+		Where("metadata_user_tags.metadata_id IN ?", ids).
+		Order("user_tags.name ASC").
+		Scan(&rows).Error
+	for _, r := range rows {
+		out[r.MetadataID] = append(out[r.MetadataID], r.Name)
+	}
+	return out
 }
 
 func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, error) {
@@ -179,13 +226,32 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 		q = q.Where("content_type = ?", ct)
 	}
 
+	filterTag := strings.TrimSpace(req.UserTag)
+	if req.OnlyFavorite {
+		filterTag = FavoriteTagName
+	}
+	if filterTag != "" {
+		q = q.Where(
+			"id IN (SELECT mut.metadata_id FROM metadata_user_tags mut JOIN user_tags ut ON ut.id = mut.user_tag_id WHERE ut.name = ?)",
+			filterTag,
+		)
+	}
+
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return MetadataListResponse{}, err
 	}
 
+	orderClause := "created_at DESC, id DESC"
+	switch strings.TrimSpace(req.SortBy) {
+	case "release_desc":
+		orderClause = "release_date DESC, id DESC"
+	case "number_asc":
+		orderClause = "number ASC, id ASC"
+	}
+
 	var rows []model.Metadata
-	if err := q.Order("created_at DESC, id DESC").
+	if err := q.Order(orderClause).
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&rows).Error; err != nil {
@@ -194,8 +260,8 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 
 	counts := make(map[uint]int64, len(rows))
 	var allURLs []string
+	ids := make([]uint, 0, len(rows))
 	if len(rows) > 0 {
-		ids := make([]uint, 0, len(rows))
 		for _, r := range rows {
 			ids = append(ids, r.ID)
 			allURLs = append(allURLs, r.PosterURLs...)
@@ -219,9 +285,11 @@ func (s *MetadataService) List(req MetadataListRequest) (MetadataListResponse, e
 	}
 
 	resLookup := s.resStore.LookupLocalURLs(allURLs)
+	userTagsMap := s.loadUserTagsForIDs(ids)
+
 	items := make([]MetadataItem, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, toMetadataItem(r, counts[r.ID], resLookup))
+		items = append(items, toMetadataItem(r, counts[r.ID], resLookup, userTagsMap[r.ID]))
 	}
 
 	return MetadataListResponse{
@@ -251,6 +319,7 @@ func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
 		urls = append(urls, stills...)
 	}
 	resLookup := s.resStore.LookupLocalURLs(urls)
+	userTagsMap := s.loadUserTagsForIDs([]uint{row.ID})
 
 	extrafanart := row.Extrafanart
 	if extrafanart == nil {
@@ -325,7 +394,7 @@ func (s *MetadataService) GetByID(id uint) (*MetadataDetail, error) {
 	}
 
 	return &MetadataDetail{
-		Item:             toMetadataItem(row, fileCount, resLookup),
+		Item:             toMetadataItem(row, fileCount, resLookup, userTagsMap[row.ID]),
 		Scores:           scores,
 		Extrafanart:      extrafanart,
 		ExtrafanartLocal: extrafanartLocal,
@@ -358,8 +427,97 @@ func (s *MetadataService) CreateStub(number string) (*MetadataItem, error) {
 		return nil, fmt.Errorf("创建元数据失败: %w", err)
 	}
 
-	item := toMetadataItem(row, 0, nil)
+	item := toMetadataItem(row, 0, nil, nil)
 	return &item, nil
+}
+
+func (s *MetadataService) getOrCreateUserTag(tx *gorm.DB, name string) (model.UserTag, error) {
+	var ut model.UserTag
+	err := tx.Where("name = ?", name).First(&ut).Error
+	if err == nil {
+		return ut, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return ut, err
+	}
+	ut = model.UserTag{Name: name}
+	if err := tx.Create(&ut).Error; err != nil {
+		return ut, err
+	}
+	return ut, nil
+}
+
+func (s *MetadataService) ToggleFavorite(id uint) (bool, error) {
+	var isNowFav bool
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		ut, err := s.getOrCreateUserTag(tx, FavoriteTagName)
+		if err != nil {
+			return err
+		}
+		var link model.MetadataUserTag
+		findErr := tx.Where("metadata_id = ? AND user_tag_id = ?", id, ut.ID).First(&link).Error
+		if findErr == nil {
+			if err := tx.Delete(&link).Error; err != nil {
+				return err
+			}
+			isNowFav = false
+			return nil
+		}
+		if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return findErr
+		}
+		if err := tx.Create(&model.MetadataUserTag{MetadataID: id, UserTagID: ut.ID}).Error; err != nil {
+			return err
+		}
+		isNowFav = true
+		return nil
+	})
+	return isNowFav, err
+}
+
+func (s *MetadataService) SetUserTags(id uint, tags []string) (*MetadataDetail, error) {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("metadata_id = ?", id).Delete(&model.MetadataUserTag{}).Error; err != nil {
+			return err
+		}
+		seen := make(map[string]struct{}, len(tags))
+		for _, raw := range tags {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			ut, err := s.getOrCreateUserTag(tx, name)
+			if err != nil {
+				return err
+			}
+			if err := tx.Create(&model.MetadataUserTag{MetadataID: id, UserTagID: ut.ID}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetByID(id)
+}
+
+func (s *MetadataService) ListUserTags() ([]UserTagStat, error) {
+	var rows []UserTagStat
+	err := s.db.Table("user_tags").
+		Select("user_tags.name, COUNT(metadata_user_tags.metadata_id) AS count").
+		Joins("JOIN metadata_user_tags ON metadata_user_tags.user_tag_id = user_tags.id").
+		Group("user_tags.id, user_tags.name").
+		Order("count DESC, user_tags.name ASC").
+		Scan(&rows).Error
+	if rows == nil {
+		rows = []UserTagStat{}
+	}
+	return rows, err
 }
 
 func mergeLockedFields(existing []string, add []string) []string {
@@ -442,7 +600,12 @@ func (s *MetadataService) UpdateFields(id uint, req UpdateMetadataRequest) (*Met
 		touched = append(touched, aggregate.FieldDirector)
 	}
 	if req.Actors != nil {
-		row.Actors = *req.Actors
+		synced, err := actor.SyncFromNames(s.db, *req.Actors)
+		if err == nil {
+			row.Actors = synced
+		} else {
+			row.Actors = *req.Actors
+		}
 		row.FieldSources[aggregate.FieldActors] = "manual"
 		touched = append(touched, aggregate.FieldActors)
 	}

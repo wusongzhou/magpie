@@ -1,29 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  App as AntdApp,
-  Button,
-  Card,
-  Checkbox,
-  Col,
-  Empty,
-  Input,
-  Modal,
-  Popconfirm,
-  Row,
-  Select,
-  Space,
-  Tooltip,
-  Typography,
-} from "antd";
-import {
-  CloudDownloadOutlined,
-  DeleteOutlined,
-  FileOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { CloudDownload, Heart, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
 import {
@@ -33,16 +11,35 @@ import {
   type DashboardStats,
   type MetadataItem,
   type SiteInfo,
+  type UserTagStat,
 } from "../../bindings/magpie/internal/app";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { NativeSelect, Textarea } from "../components/ui/input";
+import { cn } from "../lib/utils";
 
 export default function LibraryPage() {
-  const { message } = AntdApp.useApp();
   const navigate = useNavigate();
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [items, setItems] = useState<MetadataItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 30;
   const [keyword, setKeyword] = useState("");
+  const [contentType, setContentType] = useState("");
+  const [sortBy, setSortBy] = useState("created_desc");
+  const [activeUserTag, setActiveUserTag] = useState<string>("");
+  const [onlyFavorite, setOnlyFavorite] = useState<boolean>(false);
+  const [userTags, setUserTags] = useState<UserTagStat[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [sites, setSites] = useState<SiteInfo[]>([]);
@@ -51,34 +48,50 @@ export default function LibraryPage() {
   const [scrapeNow, setScrapeNow] = useState(true);
   const [selectedSites, setSelectedSites] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<MetadataItem | null>(null);
 
   const loadData = useCallback(
-    async (searchText: string) => {
+    async (
+      searchText: string,
+      favOnly: boolean,
+      uTag: string,
+      ct: string,
+      sort: string,
+      pageNum: number,
+    ) => {
       setLoading(true);
       try {
-        const [dash, list] = await Promise.all([
+        const [dash, list, tagStats] = await Promise.all([
           SystemService.GetDashboardStats(),
           MetadataService.List({
             keyword: searchText,
-            contentType: "",
-            page: 1,
-            pageSize: 48,
+            contentType: ct,
+            userTag: uTag,
+            onlyFavorite: favOnly,
+            sortBy: sort,
+            page: pageNum,
+            pageSize,
           }),
+          MetadataService.ListUserTags(),
         ]);
         setStats(dash);
         setItems(list.items ?? []);
         setTotal(list.total);
+        setUserTags(tagStats ?? []);
       } catch (err) {
-        message.error(`加载片库失败: ${String(err)}`);
+        toast.error(`加载失败: ${String(err)}`);
       } finally {
         setLoading(false);
       }
     },
-    [message],
+    [],
   );
 
   useEffect(() => {
-    void loadData("");
+    void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
+  }, [loadData, onlyFavorite, activeUserTag, contentType, sortBy, page]);
+
+  useEffect(() => {
     void (async () => {
       try {
         const list = await ScrapeService.ListSites();
@@ -87,16 +100,22 @@ export default function LibraryPage() {
         console.error("Failed to list sites:", err);
       }
     })();
-  }, [loadData]);
+  }, []);
 
   useEffect(() => {
     const off = Events.On(MetadataUpdated, () => {
-      void loadData(keyword);
+      void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
     });
     return () => {
       off();
     };
-  }, [keyword, loadData]);
+  }, [keyword, onlyFavorite, activeUserTag, contentType, sortBy, page, loadData]);
+
+  const toggleSite = (name: string) => {
+    setSelectedSites((prev) =>
+      prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name],
+    );
+  };
 
   const handleSubmitNumbers = async () => {
     const lines = numbersInput
@@ -104,7 +123,7 @@ export default function LibraryPage() {
       .map((s) => s.trim())
       .filter(Boolean);
     if (lines.length === 0) {
-      message.warning("请至少输入一个番号");
+      toast.warning("请输入至少一个番号");
       return;
     }
 
@@ -112,298 +131,412 @@ export default function LibraryPage() {
     try {
       if (scrapeNow) {
         const tasks = await ScrapeService.ScrapeBatch(lines, selectedSites, false);
-        message.success(`已提交 ${tasks?.length ?? lines.length} 个刮削任务`);
+        toast.success(`已入队 ${tasks?.length ?? lines.length} 项刮削`);
       } else {
         for (const num of lines) {
           await MetadataService.CreateStub(num);
         }
-        message.success(`已录入 ${lines.length} 个番号`);
+        toast.success(`已录入 ${lines.length} 项`);
       }
       setNumbersInput("");
       setCreateOpen(false);
-      await loadData(keyword);
+      setPage(1);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
     } catch (err) {
-      message.error(`提交失败: ${String(err)}`);
+      toast.error(`提交失败: ${String(err)}`);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (item: MetadataItem) => {
+  const handleToggleFavorite = async (item: MetadataItem) => {
     try {
-      await MetadataService.Delete(item.id);
-      message.success(`已删除 ${item.number}`);
-      await loadData(keyword);
+      const fav = await MetadataService.ToggleFavorite(item.id);
+      toast.success(fav ? `已收藏 ${item.number}` : `已取消收藏 ${item.number}`);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
     } catch (err) {
-      message.error(`删除失败: ${String(err)}`);
+      toast.error(`操作失败: ${String(err)}`);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await MetadataService.Delete(deleteTarget.id);
+      toast.success(`已删除 ${deleteTarget.number}`);
+      setDeleteTarget(null);
+      await loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, page);
+    } catch (err) {
+      toast.error(`删除失败: ${String(err)}`);
     }
   };
 
   return (
     <div>
-      {/* Editorial Hero Header */}
-      <div className="mp-editorial-header">
-        <div>
-          <h1 className="mp-editorial-title">私人片库</h1>
-          <p className="mp-editorial-subtitle">
-            以番号为主键的多源元数据档案 · 本地留存、字段级择优与自动关联
-          </p>
+      {/* Swiss Editorial Masthead Row */}
+      <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
+        <div className="flex items-baseline gap-5">
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
+            片库
+          </h1>
+          <div className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span>{stats?.metadataCount ?? 0} 卷</span>
+            <span className="mx-2 text-border-strong">/</span>
+            <span>{stats?.mediaFileCount ?? 0} 本地</span>
+            <span className="mx-2 text-border-strong">/</span>
+            <span>{stats?.libraryCount ?? 0} 媒体库</span>
+          </div>
         </div>
-        <Space size={10}>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={loading}
-            onClick={() => void loadData(keyword)}
-          >
-            刷新
+
+        <div className="flex items-center gap-3">
+          <div className="relative w-56 sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  setPage(1);
+                  void loadData(keyword, onlyFavorite, activeUserTag, contentType, sortBy, 1);
+                }
+              }}
+              placeholder="检索番号或片名..."
+              className="h-9 w-full rounded-full border border-border bg-transparent pl-9 pr-4 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-foreground focus:bg-card"
+            />
+          </div>
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            录入
           </Button>
-          <Button
-            type="primary"
-            className="mp-btn-ink"
-            icon={<PlusOutlined />}
-            onClick={() => setCreateOpen(true)}
+        </div>
+      </div>
+
+      {/* Quiet Filter & Sort Bar */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setOnlyFavorite(false);
+              setActiveUserTag("");
+            }}
+            className={cn(
+              "rounded-full border px-3 py-1 transition-colors cursor-pointer",
+              !onlyFavorite && !activeUserTag
+                ? "border-foreground bg-foreground text-primary-foreground"
+                : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+            )}
           >
-            录入 / 刮削番号
-          </Button>
-        </Space>
+            全部
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setOnlyFavorite(true);
+              setActiveUserTag("");
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 transition-colors cursor-pointer",
+              onlyFavorite
+                ? "border-accent bg-accent/12 text-accent"
+                : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+            )}
+          >
+            <Heart className={cn("h-3 w-3", onlyFavorite && "fill-current")} />
+            收藏
+          </button>
+          {userTags
+            .filter((t) => t.name !== "收藏")
+            .map((t) => {
+              const active = activeUserTag === t.name;
+              return (
+                <button
+                  key={t.name}
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setOnlyFavorite(false);
+                    setActiveUserTag(active ? "" : t.name);
+                  }}
+                  className={cn(
+                    "rounded-full border px-3 py-1 transition-colors cursor-pointer",
+                    active
+                      ? "border-accent bg-accent/12 text-accent"
+                      : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                  )}
+                >
+                  {t.name} <span className="font-mono opacity-60">{t.count}</span>
+                </button>
+              );
+            })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <NativeSelect
+            value={contentType}
+            onChange={(e) => {
+              setPage(1);
+              setContentType(e.target.value);
+            }}
+            className="h-8 w-24 rounded-full text-xs"
+          >
+            <option value="">全部类型</option>
+            <option value="censored">有码</option>
+            <option value="uncensored">无码</option>
+            <option value="fc2">FC2</option>
+            <option value="amateur">素人</option>
+          </NativeSelect>
+          <NativeSelect
+            value={sortBy}
+            onChange={(e) => {
+              setPage(1);
+              setSortBy(e.target.value);
+            }}
+            className="h-8 w-28 rounded-full text-xs"
+          >
+            <option value="created_desc">最新录入</option>
+            <option value="release_desc">发行日期</option>
+            <option value="number_asc">番号排序</option>
+          </NativeSelect>
+        </div>
       </div>
 
-      {/* Warm Editorial Stat Strip */}
-      <div className="mp-stat-strip">
-        <div className="mp-stat-card">
-          <div className="mp-stat-label">Metadata · 影片档案</div>
-          <div className="mp-stat-value">{stats?.metadataCount ?? 0}</div>
-        </div>
-        <div className="mp-stat-card">
-          <div className="mp-stat-label">Media Files · 本地视频</div>
-          <div className="mp-stat-value">{stats?.mediaFileCount ?? 0}</div>
-        </div>
-        <div className="mp-stat-card">
-          <div className="mp-stat-label">Resources · 缓存图像</div>
-          <div className="mp-stat-value">{stats?.resourceCount ?? 0}</div>
-        </div>
-        <div className="mp-stat-card">
-          <div className="mp-stat-label">Libraries · 媒体库</div>
-          <div className="mp-stat-value">{stats?.libraryCount ?? 0}</div>
-        </div>
-      </div>
-
-      {/* Minimal Search Bar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 16,
-          marginBottom: 24,
-          flexWrap: "wrap",
-        }}
-      >
-        <Input
-          size="large"
-          allowClear
-          prefix={<SearchOutlined style={{ color: "var(--mp-ink-3)" }} />}
-          placeholder="搜索番号、标题或制作商，按回车检索..."
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          onPressEnter={() => void loadData(keyword)}
-          style={{
-            maxWidth: 420,
-            borderRadius: 999,
-            paddingInline: 16,
-          }}
-        />
-        <Typography.Text style={{ color: "var(--mp-ink-3)", fontSize: 13 }}>
-          共 {total} 条档案
-        </Typography.Text>
-      </div>
-
-      {/* Poster Gallery */}
+      {/* Curatorial Gallery Grid */}
       {items.length === 0 ? (
-        <Card style={{ padding: "48px 0", textAlign: "center" }}>
-          <Empty
-            description={
-              <span style={{ color: "var(--mp-ink-2)" }}>
-                {total === 0
-                  ? "片库还是空的，点击右上角「录入 / 刮削番号」建立第一份影片档案"
-                  : "没有找到匹配的影片档案"}
-              </span>
-            }
-          />
-        </Card>
+        <div className="flex flex-col items-center justify-center py-28 text-center">
+          <p className="font-serif text-2xl font-normal text-foreground">
+            {loading ? "加载中" : total === 0 ? "尚无收录" : "无匹配条目"}
+          </p>
+          {!loading && total === 0 && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="mt-4 text-sm text-accent underline-offset-4 hover:underline cursor-pointer"
+            >
+              录入第一个番号 →
+            </button>
+          )}
+        </div>
       ) : (
-        <Row gutter={[20, 24]}>
+        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {items.map((item) => {
             const imgSrc = item.posterLocalUrl || item.thumbLocalUrl;
+            const year = item.releaseDate ? item.releaseDate.slice(0, 4) : "";
             return (
-              <Col key={item.id} xs={12} sm={8} md={6} lg={6} xl={4}>
-                <div className="mp-poster-card">
-                  <div
-                    className="mp-poster-media"
-                    onClick={() => navigate(`/metadata/${item.id}`)}
-                  >
-                    {imgSrc ? (
-                      <img src={imgSrc} alt={item.number} />
-                    ) : (
-                      <div className="mp-poster-placeholder">
-                        <span
-                          className="mp-mono"
-                          style={{ fontSize: 17, fontWeight: 600, color: "var(--mp-ink)" }}
-                        >
-                          {item.number}
-                        </span>
-                        <span style={{ fontSize: 12, color: "var(--mp-ink-3)" }}>
-                          待刮削封面
-                        </span>
-                      </div>
-                    )}
-                    {item.mediaFileCount > 0 && (
-                      <span
-                        className="mp-pill-tag linked"
-                        style={{
-                          position: "absolute",
-                          top: 10,
-                          right: 10,
-                          background: "rgba(250, 249, 245, 0.92)",
-                          backdropFilter: "blur(6px)",
-                        }}
-                      >
-                        <FileOutlined /> {item.mediaFileCount}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    className="mp-poster-body"
-                    onClick={() => navigate(`/metadata/${item.id}`)}
-                    style={{ cursor: "pointer" }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 6,
-                      }}
-                    >
-                      <span
-                        className="mp-mono"
-                        style={{ fontSize: 13, fontWeight: 600, color: "var(--mp-accent)" }}
-                      >
+              <article key={item.id} className="group flex flex-col">
+                <div
+                  onClick={() => navigate(`/metadata/${item.id}`)}
+                  className="relative aspect-[3/4] w-full cursor-pointer overflow-hidden rounded-lg border border-border bg-muted transition-colors duration-200 group-hover:border-border-strong"
+                >
+                  {imgSrc ? (
+                    <img
+                      src={imgSrc}
+                      alt={item.number}
+                      className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_30%_20%,var(--accent-soft),transparent_60%)] p-4">
+                      <span className="font-mono text-sm font-medium tracking-wider text-foreground">
                         {item.number}
                       </span>
-                      {item.releaseDate && (
-                        <span
-                          className="mp-mono"
-                          style={{ fontSize: 11, color: "var(--mp-ink-3)" }}
-                        >
-                          {item.releaseDate}
-                        </span>
-                      )}
                     </div>
+                  )}
 
-                    <Typography.Paragraph
-                      ellipsis={{ rows: 2, tooltip: item.title || item.number }}
-                      style={{
-                        margin: 0,
-                        fontSize: 13,
-                        lineHeight: 1.45,
-                        color: "var(--mp-ink)",
-                      }}
+                  {/* Subtle local file indicator dot */}
+                  {item.mediaFileCount > 0 && (
+                    <span
+                      title={`${item.mediaFileCount} 个本地视频`}
+                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-background/88 px-2 py-0.5 font-mono text-[10px] text-foreground backdrop-blur-sm"
                     >
-                      {item.title && item.title !== item.number ? item.title : "暂无标题"}
-                    </Typography.Paragraph>
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                      {item.mediaFileCount}
+                    </span>
+                  )}
 
-                    {item.studio && (
-                      <Typography.Text
-                        ellipsis
-                        style={{ fontSize: 12, color: "var(--mp-ink-3)", marginTop: "auto" }}
-                      >
-                        {item.studio}
-                      </Typography.Text>
+                  {/* Hover-only minimal actions */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={cn(
+                      "absolute right-2 top-2 flex items-center gap-1 transition-opacity duration-150",
+                      item.isFavorite ? "opacity-100" : "opacity-0 group-hover:opacity-100",
                     )}
-                  </div>
-
-                  <div className="mp-poster-footer">
-                    <span className="mp-pill-tag">{item.contentType}</span>
-                    <Space size={2}>
-                      <Tooltip title="刮削 / 补抓">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<CloudDownloadOutlined />}
-                          style={{ color: "var(--mp-ink-2)" }}
-                          onClick={() =>
-                            void ScrapeService.ScrapeNumber({
-                              number: item.number,
-                              sites: [],
-                              forceRefetch: false,
-                            }).then(() => message.success(`已提交刮削任务：${item.number}`))
-                          }
-                        />
-                      </Tooltip>
-                      <Popconfirm
-                        title={`确定删除 ${item.number}？`}
-                        description="仅删除元数据记录，不删除磁盘视频文件。"
-                        onConfirm={() => void handleDelete(item)}
-                      >
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<DeleteOutlined />}
-                          style={{ color: "var(--mp-ink-3)" }}
-                        />
-                      </Popconfirm>
-                    </Space>
+                  >
+                    <button
+                      type="button"
+                      title={item.isFavorite ? "取消收藏" : "收藏"}
+                      onClick={() => void handleToggleFavorite(item)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/90 text-foreground backdrop-blur-sm transition-colors hover:bg-background cursor-pointer"
+                    >
+                      <Heart
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          item.isFavorite ? "fill-accent text-accent" : "text-muted-foreground",
+                        )}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      title="刮削"
+                      onClick={() =>
+                        void ScrapeService.ScrapeNumber({
+                          number: item.number,
+                          sites: [],
+                          forceRefetch: false,
+                        }).then(() => toast.success(`已入队：${item.number}`))
+                      }
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/90 text-foreground backdrop-blur-sm transition-colors hover:bg-background cursor-pointer"
+                    >
+                      <CloudDownload className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="删除"
+                      onClick={() => setDeleteTarget(item)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/90 text-muted-foreground backdrop-blur-sm transition-colors hover:bg-background hover:text-destructive cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-              </Col>
+
+                {/* Editorial Caption */}
+                <div
+                  onClick={() => navigate(`/metadata/${item.id}`)}
+                  className="mt-3 cursor-pointer space-y-1"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-xs font-medium text-accent">
+                      {item.number}
+                    </span>
+                    {year && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {year}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="line-clamp-2 text-[13px] font-normal leading-snug text-foreground">
+                    {item.title && item.title !== item.number ? item.title : "—"}
+                  </h2>
+                  {item.studio && (
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {item.studio}
+                    </p>
+                  )}
+                </div>
+              </article>
             );
           })}
-        </Row>
+        </div>
       )}
 
-      <Modal
-        title={<span className="mp-serif" style={{ fontSize: 20 }}>录入 / 刮削番号</span>}
-        open={createOpen}
-        onOk={() => void handleSubmitNumbers()}
-        onCancel={() => setCreateOpen(false)}
-        confirmLoading={submitting}
-        okText={scrapeNow ? "开始刮削" : "仅录入"}
-        okButtonProps={{ className: "mp-btn-ink" }}
-        destroyOnClose
-      >
-        <Space direction="vertical" size="middle" style={{ width: "100%", marginTop: 8 }}>
-          <Input.TextArea
-            rows={4}
-            placeholder={"每行输入一个番号，例如：\nSSIS-001\nABP-123"}
-            value={numbersInput}
-            onChange={(e) => setNumbersInput(e.target.value)}
-            className="mp-mono"
-            autoFocus
-          />
-          <Checkbox
-            checked={scrapeNow}
-            onChange={(e) => setScrapeNow(e.target.checked)}
-          >
-            提交后立即多源刮削
-          </Checkbox>
-          {scrapeNow && (
-            <Select
-              mode="multiple"
-              allowClear
-              style={{ width: "100%" }}
-              placeholder="留空则按设置中的默认站点优先级执行"
-              value={selectedSites}
-              onChange={setSelectedSites}
-              options={sites.map((s) => ({
-                value: s.name,
-                label: `${s.displayName} (${s.name})`,
-              }))}
+      {/* Swiss Pagination */}
+      {total > pageSize && (
+        <div className="mt-12 flex items-center justify-between border-t border-border pt-6 text-xs text-muted-foreground">
+          <span className="font-mono tabular-nums">
+            第 {page} / {Math.ceil(total / pageSize)} 页 · 共 {total} 卷
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              上一页
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page * pageSize >= total}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              下一页
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Scrape Dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>录入番号</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <Textarea
+              rows={4}
+              value={numbersInput}
+              onChange={(e) => setNumbersInput(e.target.value)}
+              placeholder={"每行一个番号\nSSIS-001\nABP-123"}
+              className="font-mono"
+              autoFocus
             />
-          )}
-        </Space>
-      </Modal>
+
+            <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
+              <Checkbox
+                checked={scrapeNow}
+                onCheckedChange={(v) => setScrapeNow(v === true)}
+              />
+              <span>提交后立即刮削</span>
+            </label>
+
+            {scrapeNow && sites.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {sites.map((s) => {
+                  const active = selectedSites.includes(s.name);
+                  return (
+                    <button
+                      key={s.name}
+                      type="button"
+                      onClick={() => toggleSite(s.name)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
+                        active
+                          ? "border-accent bg-accent/12 text-accent"
+                          : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                      )}
+                    >
+                      {s.displayName}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button onClick={() => void handleSubmitNumbers()} disabled={submitting}>
+              {scrapeNow ? "开始刮削" : "仅录入"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirm Dialog */}
+      <Dialog open={deleteTarget !== null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除 {deleteTarget?.number}</DialogTitle>
+            <DialogDescription>
+              仅移除数据库条目，磁盘视频文件不受影响。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDelete()}>
+              删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

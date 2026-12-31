@@ -1,48 +1,39 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  App as AntdApp,
-  Button,
-  Card,
-  Checkbox,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Popconfirm,
-  Select,
-  Space,
-  Switch,
-  Table,
-  Tabs,
-  Tag,
-  Tooltip,
-  Typography,
-} from "antd";
-import type { ColumnsType } from "antd/es/table";
-import {
-  DeleteOutlined,
-  EditOutlined,
-  EyeOutlined,
-  FolderOpenOutlined,
-  LinkOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  ScanOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { Plus, Search } from "lucide-react";
+import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { LibraryUpdated, MetadataUpdated } from "../../bindings/events";
 import {
   LibraryService,
-  type CreateLibraryRequest,
   type LibraryItem,
   type MediaFileItem,
-  type UpdateLibraryRequest,
 } from "../../bindings/magpie/internal/app";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { Input, NativeSelect } from "../components/ui/input";
+import { Switch } from "../components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { cn } from "../lib/utils";
 
 function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "-";
+  if (!bytes || bytes <= 0) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let val = bytes;
   let i = 0;
@@ -53,52 +44,74 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-const fileStatusTag: Record<string, { color: string; label: string }> = {
-  pending: { color: "default", label: "待关联" },
-  linked: { color: "blue", label: "已关联" },
-  organized: { color: "green", label: "已整理" },
+const COPY_RESOURCE_OPTIONS = [
+  { value: "poster", label: "海报" },
+  { value: "thumb", label: "封面与背景图" },
+  { value: "extrafanart", label: "剧照" },
+];
+
+interface LibraryFormState {
+  name: string;
+  rootPath: string;
+  automation: string;
+  autoOrganize: boolean;
+  moveMode: string;
+  videoTemplate: string;
+  writeNfo: boolean;
+  copyResources: string[];
+  minFileSizeMB: number;
+}
+
+const defaultLibForm: LibraryFormState = {
+  name: "",
+  rootPath: "",
+  automation: "scrape",
+  autoOrganize: false,
+  moveMode: "move",
+  videoTemplate: "{studio}/{number}/{number}[-CD{cd?}][-{sub?}]",
+  writeNfo: true,
+  copyResources: ["poster", "thumb"],
+  minFileSizeMB: 0,
 };
 
 export default function MediaLibrariesPage() {
-  const { message, modal } = AntdApp.useApp();
   const navigate = useNavigate();
 
   const [libraries, setLibraries] = useState<LibraryItem[]>([]);
-  const [libLoading, setLibLoading] = useState(false);
-
   const [files, setFiles] = useState<MediaFileItem[]>([]);
   const [filesTotal, setFilesTotal] = useState(0);
-  const [fileLoading, setFileLoading] = useState(false);
   const [filterLibId, setFilterLibId] = useState<number>(0);
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [filterKeyword, setFilterKeyword] = useState<string>("");
-  const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
-  const [createOpen, setCreateOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [editingLib, setEditingLib] = useState<LibraryItem | null>(null);
+  const [libForm, setLibForm] = useState<LibraryFormState>(defaultLibForm);
   const [submitting, setSubmitting] = useState(false);
-  const [createForm] = Form.useForm<CreateLibraryRequest>();
-  const [editForm] = Form.useForm<UpdateLibraryRequest>();
+  const [deleteLib, setDeleteLib] = useState<LibraryItem | null>(null);
 
   const [bindTarget, setBindTarget] = useState<MediaFileItem | null>(null);
   const [bindNumber, setBindNumber] = useState("");
   const [bindScrapeIfMissing, setBindScrapeIfMissing] = useState(true);
   const [bindSubmitting, setBindSubmitting] = useState(false);
 
+  const [previewModal, setPreviewModal] = useState<{
+    title: string;
+    src: string;
+    dst: string;
+  } | null>(null);
+
   const loadLibraries = useCallback(async () => {
-    setLibLoading(true);
     try {
       const list = await LibraryService.List();
       setLibraries(list ?? []);
     } catch (err) {
-      message.error(`加载媒体库失败: ${String(err)}`);
-    } finally {
-      setLibLoading(false);
+      toast.error(`加载失败: ${String(err)}`);
     }
-  }, [message]);
+  }, []);
 
   const loadFiles = useCallback(async () => {
-    setFileLoading(true);
     try {
       const res = await LibraryService.ListMediaFiles({
         libraryId: filterLibId,
@@ -110,11 +123,9 @@ export default function MediaLibrariesPage() {
       setFiles(res.items ?? []);
       setFilesTotal(res.total);
     } catch (err) {
-      message.error(`加载本地文件失败: ${String(err)}`);
-    } finally {
-      setFileLoading(false);
+      toast.error(`加载失败: ${String(err)}`);
     }
-  }, [filterLibId, filterStatus, filterKeyword, message]);
+  }, [filterLibId, filterStatus, filterKeyword]);
 
   useEffect(() => {
     void loadLibraries();
@@ -138,55 +149,75 @@ export default function MediaLibrariesPage() {
     };
   }, [loadLibraries, loadFiles]);
 
-  const handleCreate = async () => {
-    try {
-      const values = await createForm.validateFields();
-      setSubmitting(true);
-      await LibraryService.Create({
-        ...values,
-        minFileSize: (values.minFileSize || 0) * 1024 * 1024,
-      });
-      message.success("媒体库创建成功");
-      setCreateOpen(false);
-      createForm.resetFields();
-      await loadLibraries();
-    } catch (err) {
-      if (err && typeof err === "object" && "errorFields" in err) return;
-      message.error(`创建失败: ${String(err)}`);
-    } finally {
-      setSubmitting(false);
-    }
+  const openCreate = () => {
+    setEditingLib(null);
+    setLibForm(defaultLibForm);
+    setFormOpen(true);
   };
 
-  const openEditModal = (lib: LibraryItem) => {
+  const openEdit = (lib: LibraryItem) => {
     setEditingLib(lib);
-    editForm.setFieldsValue({
+    setLibForm({
       name: lib.name,
+      rootPath: lib.rootPath,
       automation: lib.automation,
       autoOrganize: lib.autoOrganize,
       moveMode: lib.moveMode,
       videoTemplate: lib.videoTemplate,
       writeNfo: lib.writeNfo,
       copyResources: lib.copyResources ?? ["poster", "thumb"],
-      minFileSize: Math.round((lib.minFileSize || 0) / (1024 * 1024)),
+      minFileSizeMB: Math.round((lib.minFileSize || 0) / (1024 * 1024)),
     });
+    setFormOpen(true);
   };
 
-  const handleUpdate = async () => {
-    if (!editingLib) return;
+  const toggleCopyResource = (val: string) => {
+    setLibForm((prev) => ({
+      ...prev,
+      copyResources: prev.copyResources.includes(val)
+        ? prev.copyResources.filter((r) => r !== val)
+        : [...prev.copyResources, val],
+    }));
+  };
+
+  const handleSubmitLib = async () => {
+    if (!editingLib && !libForm.rootPath.trim()) {
+      toast.warning("请输入目录路径");
+      return;
+    }
+    setSubmitting(true);
     try {
-      const values = await editForm.validateFields();
-      setSubmitting(true);
-      await LibraryService.Update(editingLib.id, {
-        ...values,
-        minFileSize: (values.minFileSize || 0) * 1024 * 1024,
-      });
-      message.success("媒体库配置已更新");
-      setEditingLib(null);
+      const minBytes = Math.max(0, libForm.minFileSizeMB || 0) * 1024 * 1024;
+      if (editingLib) {
+        await LibraryService.Update(editingLib.id, {
+          name: libForm.name,
+          automation: libForm.automation,
+          autoOrganize: libForm.autoOrganize,
+          moveMode: libForm.moveMode,
+          videoTemplate: libForm.videoTemplate,
+          writeNfo: libForm.writeNfo,
+          copyResources: libForm.copyResources,
+          minFileSize: minBytes,
+        });
+        toast.success("已更新");
+      } else {
+        await LibraryService.Create({
+          name: libForm.name,
+          rootPath: libForm.rootPath,
+          automation: libForm.automation,
+          autoOrganize: libForm.autoOrganize,
+          moveMode: libForm.moveMode,
+          videoTemplate: libForm.videoTemplate,
+          writeNfo: libForm.writeNfo,
+          copyResources: libForm.copyResources,
+          minFileSize: minBytes,
+        });
+        toast.success("已添加媒体库");
+      }
+      setFormOpen(false);
       await loadLibraries();
     } catch (err) {
-      if (err && typeof err === "object" && "errorFields" in err) return;
-      message.error(`更新失败: ${String(err)}`);
+      toast.error(`保存失败: ${String(err)}`);
     } finally {
       setSubmitting(false);
     }
@@ -195,20 +226,22 @@ export default function MediaLibrariesPage() {
   const handleScan = async (lib: LibraryItem) => {
     try {
       await LibraryService.ScanLibrary(lib.id);
-      message.success(`已提交扫描任务：${lib.name}`);
+      toast.success(`已入队扫描：${lib.name}`);
     } catch (err) {
-      message.error(`触发扫描失败: ${String(err)}`);
+      toast.error(`扫描失败: ${String(err)}`);
     }
   };
 
-  const handleDelete = async (item: LibraryItem) => {
+  const confirmDeleteLib = async () => {
+    if (!deleteLib) return;
     try {
-      await LibraryService.Delete(item.id);
-      message.success(`已移除媒体库 ${item.name}`);
+      await LibraryService.Delete(deleteLib.id);
+      toast.success(`已移除 ${deleteLib.name}`);
+      setDeleteLib(null);
       await loadLibraries();
       await loadFiles();
     } catch (err) {
-      message.error(`删除失败: ${String(err)}`);
+      toast.error(`移除失败: ${String(err)}`);
     }
   };
 
@@ -220,7 +253,7 @@ export default function MediaLibrariesPage() {
 
   const handleBind = async () => {
     if (!bindTarget || !bindNumber.trim()) {
-      message.warning("请输入番号");
+      toast.warning("请输入番号");
       return;
     }
     setBindSubmitting(true);
@@ -230,11 +263,11 @@ export default function MediaLibrariesPage() {
         bindNumber.trim(),
         bindScrapeIfMissing,
       );
-      message.success(`已指认番号 ${bindNumber.trim()}`);
+      toast.success(`已指认 ${bindNumber.trim()}`);
       setBindTarget(null);
       await loadFiles();
     } catch (err) {
-      message.error(`指认失败: ${String(err)}`);
+      toast.error(`指认失败: ${String(err)}`);
     } finally {
       setBindSubmitting(false);
     }
@@ -243,487 +276,519 @@ export default function MediaLibrariesPage() {
   const handlePreviewPath = async (file: MediaFileItem) => {
     try {
       const target = await LibraryService.PreviewOrganizePath(file.id);
-      modal.info({
-        title: `整理路径预览 · ${file.metadataNumber || file.fileName}`,
-        content: (
-          <Space direction="vertical" size="small" style={{ width: "100%" }}>
-            <Typography.Text type="secondary">当前路径：</Typography.Text>
-            <Typography.Text code>{file.path}</Typography.Text>
-            <Typography.Text type="secondary">目标路径：</Typography.Text>
-            <Typography.Text code>{target}</Typography.Text>
-          </Space>
-        ),
-        width: 640,
+      setPreviewModal({
+        title: file.metadataNumber || file.fileName,
+        src: file.path,
+        dst: target,
       });
     } catch (err) {
-      message.error(`无法预览: ${String(err)}`);
+      toast.error(`预览失败: ${String(err)}`);
     }
   };
 
-  const handleOrganizeSelected = async (ids: number[]) => {
-    if (ids.length === 0) {
-      message.warning("请先选择至少一个已关联元数据的视频文件");
-      return;
-    }
+  const handleOrganize = async (ids: number[]) => {
+    if (ids.length === 0) return;
     try {
       await LibraryService.OrganizeFiles(ids);
-      message.success(`已提交整理任务（共 ${ids.length} 个文件）`);
-      setSelectedRowKeys([]);
+      toast.success(`已入队整理 ${ids.length} 项`);
+      setSelectedIds([]);
     } catch (err) {
-      message.error(`提交整理任务失败: ${String(err)}`);
+      toast.error(`整理失败: ${String(err)}`);
     }
   };
 
-  const libColumns: ColumnsType<LibraryItem> = [
-    { title: "名称", dataIndex: "name", key: "name" },
-    { title: "根目录", dataIndex: "rootPath", key: "rootPath" },
-    {
-      title: "监控自动化",
-      dataIndex: "automation",
-      key: "automation",
-      render: (val: string) => <Tag color="blue">{val}</Tag>,
-    },
-    {
-      title: "整理方式",
-      dataIndex: "moveMode",
-      key: "moveMode",
-      render: (val: string) => <Tag>{val}</Tag>,
-    },
-    {
-      title: "自动整理",
-      dataIndex: "autoOrganize",
-      key: "autoOrganize",
-      render: (val: boolean) => (val ? <Tag color="green">开启</Tag> : <Tag>关闭</Tag>),
-    },
-    { title: "文件数", dataIndex: "fileCount", key: "fileCount" },
-    {
-      title: "操作",
-      key: "actions",
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            icon={<ScanOutlined />}
-            onClick={() => void handleScan(record)}
-          >
-            扫描
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => openEditModal(record)}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title={`确定移除媒体库「${record.name}」？`}
-            description="仅删除数据库索引，不会删除磁盘上的视频文件。"
-            onConfirm={() => void handleDelete(record)}
-          >
-            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-              移除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
-
-  const fileColumns: ColumnsType<MediaFileItem> = [
-    {
-      title: "文件名",
-      dataIndex: "fileName",
-      key: "fileName",
-      render: (name: string, record) => (
-        <Tooltip title={record.path}>
-          <Typography.Text ellipsis style={{ maxWidth: 260 }}>
-            {name}
-          </Typography.Text>
-        </Tooltip>
-      ),
-    },
-    { title: "媒体库", dataIndex: "libraryName", key: "libraryName", width: 120 },
-    {
-      title: "大小",
-      dataIndex: "fileSize",
-      key: "fileSize",
-      width: 90,
-      render: (sz: number) => formatBytes(sz),
-    },
-    {
-      title: "文件标记",
-      key: "phase",
-      width: 180,
-      render: (_, record) => (
-        <Space size={4} wrap>
-          {record.definition && <Tag color="blue">{record.definition.toUpperCase()}</Tag>}
-          {record.hasSub && <Tag color="red">中字</Tag>}
-          {record.mosaic === "cracked" && <Tag color="purple">破解</Tag>}
-          {record.mosaic === "leaked" && <Tag color="orange">流出</Tag>}
-          {record.mosaic === "uncensored" && <Tag color="gold">无码</Tag>}
-        </Space>
-      ),
-    },
-    {
-      title: "关联元数据",
-      key: "metadata",
-      width: 150,
-      render: (_, record) =>
-        record.metadataId ? (
-          <Button
-            type="link"
-            style={{ padding: 0 }}
-            onClick={() => navigate(`/metadata/${record.metadataId}`)}
-          >
-            {record.metadataNumber || `#${record.metadataId}`}
-          </Button>
-        ) : (
-          <Typography.Text type="secondary">
-            未关联{record.extractedNumber ? ` (${record.extractedNumber})` : ""}
-          </Typography.Text>
-        ),
-    },
-    {
-      title: "状态",
-      dataIndex: "status",
-      key: "status",
-      width: 90,
-      render: (st: string) => {
-        const info = fileStatusTag[st] ?? { color: "default", label: st };
-        return <Tag color={info.color}>{info.label}</Tag>;
-      },
-    },
-    {
-      title: "操作",
-      key: "actions",
-      width: 220,
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            icon={<LinkOutlined />}
-            onClick={() => openBindModal(record)}
-          >
-            指认番号
-          </Button>
-          {record.metadataId && (
-            <>
-              <Button
-                type="link"
-                size="small"
-                icon={<EyeOutlined />}
-                onClick={() => void handlePreviewPath(record)}
-              >
-                预览
-              </Button>
-              <Button
-                type="link"
-                size="small"
-                icon={<FolderOpenOutlined />}
-                onClick={() => void handleOrganizeSelected([record.id])}
-              >
-                整理
-              </Button>
-            </>
-          )}
-        </Space>
-      ),
-    },
-  ];
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   return (
     <div>
-      <div className="mp-editorial-header">
-        <div>
-          <h1 className="mp-editorial-title">媒体库与本地文件</h1>
-          <p className="mp-editorial-subtitle">
-            监控下载目录、自动按番号关联已有档案，并按模板整理落盘给 Emby / Jellyfin
-          </p>
+      <div className="flex items-end justify-between border-b border-border pb-6">
+        <div className="flex items-baseline gap-5">
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
+            媒体库
+          </h1>
+          <div className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span>{libraries.length} 目录</span>
+            <span className="mx-2 text-border-strong">/</span>
+            <span>{filesTotal} 文件</span>
+          </div>
         </div>
-        <Space size={10}>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={libLoading || fileLoading}
-            onClick={() => {
-              void loadLibraries();
-              void loadFiles();
-            }}
-          >
-            刷新
-          </Button>
-          <Button
-            type="primary"
-            className="mp-btn-ink"
-            icon={<PlusOutlined />}
-            onClick={() => setCreateOpen(true)}
-          >
-            添加媒体库
-          </Button>
-        </Space>
+        <Button onClick={openCreate}>
+          <Plus className="h-3.5 w-3.5" />
+          添加目录
+        </Button>
       </div>
 
-      <Card>
-      <Tabs
-        items={[
-          {
-            key: "libraries",
-            label: `媒体库管理 (${libraries.length})`,
-            children: (
-              <Table
-                rowKey="id"
-                loading={libLoading}
-                columns={libColumns}
-                dataSource={libraries}
-                pagination={false}
+      <div className="mt-6">
+        <Tabs defaultValue="libraries">
+          <TabsList>
+            <TabsTrigger value="libraries">目录 ({libraries.length})</TabsTrigger>
+            <TabsTrigger value="files">文件 ({filesTotal})</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="libraries" className="pt-6">
+            {libraries.length === 0 ? (
+              <div className="py-24 text-center">
+                <p className="font-serif text-xl text-foreground">尚无媒体库</p>
+                <button
+                  type="button"
+                  onClick={openCreate}
+                  className="mt-3 text-sm text-accent hover:underline cursor-pointer"
+                >
+                  添加第一个本地目录 →
+                </button>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>名称</TableHead>
+                    <TableHead>路径</TableHead>
+                    <TableHead>监控</TableHead>
+                    <TableHead>整理</TableHead>
+                    <TableHead>文件</TableHead>
+                    <TableHead className="text-right">操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {libraries.map((lib) => (
+                    <TableRow key={lib.id}>
+                      <TableCell className="font-medium">{lib.name}</TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {lib.rootPath}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">{lib.automation}</TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {lib.moveMode}
+                        {lib.autoOrganize ? " · auto" : ""}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">{lib.fileCount}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-3 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => void handleScan(lib)}
+                            className="text-foreground hover:text-accent cursor-pointer"
+                          >
+                            扫描
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEdit(lib)}
+                            className="text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteLib(lib)}
+                            className="text-muted-foreground hover:text-destructive cursor-pointer"
+                          >
+                            移除
+                          </button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </TabsContent>
+
+          <TabsContent value="files" className="space-y-6 pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <NativeSelect
+                  value={filterLibId}
+                  onChange={(e) => setFilterLibId(Number(e.target.value))}
+                  className="w-36"
+                >
+                  <option value={0}>全部目录</option>
+                  {libraries.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+
+                <NativeSelect
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="w-28"
+                >
+                  <option value="">全部状态</option>
+                  <option value="pending">待关联</option>
+                  <option value="linked">已关联</option>
+                  <option value="organized">已整理</option>
+                </NativeSelect>
+
+                <div className="relative w-56">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={filterKeyword}
+                    onChange={(e) => setFilterKeyword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void loadFiles();
+                    }}
+                    placeholder="筛选文件名..."
+                    className="rounded-full pl-9"
+                  />
+                </div>
+              </div>
+
+              {selectedIds.length > 0 && (
+                <Button size="sm" onClick={() => void handleOrganize(selectedIds)}>
+                  整理所选 ({selectedIds.length})
+                </Button>
+              )}
+            </div>
+
+            {files.length === 0 ? (
+              <div className="py-20 text-center text-sm text-muted-foreground">
+                暂无本地视频索引
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10" />
+                    <TableHead>文件</TableHead>
+                    <TableHead>大小</TableHead>
+                    <TableHead>标记</TableHead>
+                    <TableHead>关联档案</TableHead>
+                    <TableHead>状态</TableHead>
+                    <TableHead className="text-right">操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {files.map((file) => {
+                    const flags = [
+                      file.definition ? file.definition.toUpperCase() : "",
+                      file.hasSub ? "中字" : "",
+                      file.mosaic === "cracked"
+                        ? "破解"
+                        : file.mosaic === "leaked"
+                          ? "流出"
+                          : file.mosaic === "uncensored"
+                            ? "无码"
+                            : "",
+                    ].filter(Boolean);
+                    return (
+                      <TableRow key={file.id}>
+                        <TableCell>
+                          <Checkbox
+                            disabled={!file.metadataId}
+                            checked={selectedIds.includes(file.id)}
+                            onCheckedChange={() => toggleSelect(file.id)}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            title={file.path}
+                            className="block max-w-[280px] truncate text-sm text-foreground"
+                          >
+                            {file.fileName}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {file.libraryName}
+                          </span>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {formatBytes(file.fileSize)}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {flags.length > 0 ? flags.join(" · ") : "—"}
+                        </TableCell>
+                        <TableCell>
+                          {file.metadataId ? (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/metadata/${file.metadataId}`)}
+                              className="font-mono text-xs font-medium text-accent hover:underline cursor-pointer"
+                            >
+                              {file.metadataNumber || `#${file.metadataId}`}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {file.extractedNumber || "—"}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {file.status === "organized"
+                            ? "已整理"
+                            : file.status === "linked"
+                              ? "已关联"
+                              : "待关联"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center gap-3 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => openBindModal(file)}
+                              className="text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                              指认
+                            </button>
+                            {file.metadataId && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handlePreviewPath(file)}
+                                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                  预览
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOrganize([file.id])}
+                                  className="text-foreground hover:text-accent cursor-pointer"
+                                >
+                                  整理
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </TabsContent>
+        </Tabs>
+      </div>
+
+      {/* Create / Edit Library Dialog */}
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingLib ? editingLib.name : "添加媒体库"}</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs text-muted-foreground">名称</label>
+              <Input
+                value={libForm.name}
+                onChange={(e) => setLibForm({ ...libForm, name: e.target.value })}
+                placeholder="留空默认使用目录名"
               />
-            ),
-          },
-          {
-            key: "files",
-            label: `本地视频文件 (${filesTotal})`,
-            children: (
-              <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-                <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
-                  <Space wrap>
-                    <Select
-                      style={{ width: 160 }}
-                      value={filterLibId}
-                      onChange={setFilterLibId}
-                      options={[
-                        { value: 0, label: "全部媒体库" },
-                        ...libraries.map((l) => ({ value: l.id, label: l.name })),
-                      ]}
-                    />
-                    <Select
-                      style={{ width: 130 }}
-                      value={filterStatus}
-                      onChange={setFilterStatus}
-                      options={[
-                        { value: "", label: "全部状态" },
-                        { value: "pending", label: "待关联" },
-                        { value: "linked", label: "已关联" },
-                        { value: "organized", label: "已整理" },
-                      ]}
-                    />
-                    <Input.Search
-                      placeholder="按文件名或路径筛选"
-                      allowClear
-                      value={filterKeyword}
-                      onChange={(e) => setFilterKeyword(e.target.value)}
-                      onSearch={() => void loadFiles()}
-                      enterButton={<SearchOutlined />}
-                      style={{ width: 240 }}
-                    />
-                  </Space>
-                  <Space>
-                    <Button
-                      icon={<ReloadOutlined />}
-                      loading={fileLoading}
-                      onClick={() => void loadFiles()}
-                    >
-                      刷新
-                    </Button>
-                    <Button
-                      type="primary"
-                      className="mp-btn-ink"
-                      icon={<FolderOpenOutlined />}
-                      disabled={selectedRowKeys.length === 0}
-                      onClick={() => void handleOrganizeSelected(selectedRowKeys)}
-                    >
-                      批量整理落盘 ({selectedRowKeys.length})
-                    </Button>
-                  </Space>
-                </Space>
+            </div>
 
-                <Table
-                  rowKey="id"
-                  size="small"
-                  loading={fileLoading}
-                  columns={fileColumns}
-                  dataSource={files}
-                  rowSelection={{
-                    selectedRowKeys,
-                    onChange: (keys) => setSelectedRowKeys(keys.map(Number)),
-                    getCheckboxProps: (record) => ({
-                      disabled: !record.metadataId,
-                    }),
-                  }}
-                  pagination={false}
+            {!editingLib && (
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">目录路径</label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={libForm.rootPath}
+                    onChange={(e) => setLibForm({ ...libForm, rootPath: e.target.value })}
+                    placeholder="D:\Media\Downloads"
+                    className="flex-1 font-mono"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void LibraryService.PickDirectory()
+                        .then((dir) => {
+                          if (dir) setLibForm((prev) => ({ ...prev, rootPath: dir }));
+                        })
+                        .catch(() => {})
+                    }
+                  >
+                    浏览
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">监控级别</label>
+                <NativeSelect
+                  value={libForm.automation}
+                  onChange={(e) => setLibForm({ ...libForm, automation: e.target.value })}
+                >
+                  <option value="none">关闭</option>
+                  <option value="watch">仅监控关联</option>
+                  <option value="scrape">监控并刮削</option>
+                </NativeSelect>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs text-muted-foreground">整理方式</label>
+                <NativeSelect
+                  value={libForm.moveMode}
+                  onChange={(e) => setLibForm({ ...libForm, moveMode: e.target.value })}
+                >
+                  <option value="move">move</option>
+                  <option value="copy">copy</option>
+                  <option value="hardlink">hardlink</option>
+                  <option value="symlink">symlink</option>
+                  <option value="strm">strm</option>
+                </NativeSelect>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs text-muted-foreground">路径模板</label>
+              <Input
+                value={libForm.videoTemplate}
+                onChange={(e) => setLibForm({ ...libForm, videoTemplate: e.target.value })}
+                className="font-mono text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {COPY_RESOURCE_OPTIONS.map((opt) => {
+                const active = libForm.copyResources.includes(opt.value);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => toggleCopyResource(opt.value)}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
+                      active
+                        ? "border-accent bg-accent/12 text-accent"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs text-muted-foreground">最小体积（MB）</label>
+              <Input
+                type="number"
+                min={0}
+                value={libForm.minFileSizeMB}
+                onChange={(e) =>
+                  setLibForm({ ...libForm, minFileSizeMB: Number(e.target.value) || 0 })
+                }
+                className="w-36 font-mono"
+              />
+            </div>
+
+            <div className="flex items-center gap-8 pt-1">
+              <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+                <Switch
+                  checked={libForm.autoOrganize}
+                  onCheckedChange={(v) => setLibForm({ ...libForm, autoOrganize: v })}
                 />
-              </Space>
-            ),
-          },
-        ]}
-      />
+                <span>自动整理</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+                <Switch
+                  checked={libForm.writeNfo}
+                  onCheckedChange={(v) => setLibForm({ ...libForm, writeNfo: v })}
+                />
+                <span>写出 NFO</span>
+              </label>
+            </div>
+          </div>
 
-      <Modal
-        title="添加媒体库"
-        open={createOpen}
-        onOk={() => void handleCreate()}
-        onCancel={() => setCreateOpen(false)}
-        confirmLoading={submitting}
-        destroyOnClose
-      >
-        <Form
-          form={createForm}
-          layout="vertical"
-          initialValues={{
-            automation: "scrape",
-            autoOrganize: false,
-            moveMode: "move",
-            videoTemplate: "{studio}/{number}/{number}[-CD{cd?}][-{sub?}]",
-            writeNfo: true,
-            copyResources: ["poster", "thumb"],
-            minFileSize: 0,
-          }}
-        >
-          <Form.Item label="名称" name="name">
-            <Input placeholder="留空则默认使用目录名" />
-          </Form.Item>
-          <Form.Item
-            label="目录路径"
-            name="rootPath"
-            rules={[{ required: true, message: "请输入本地目录路径" }]}
-          >
-            <Input placeholder="例如：D:\Media\Downloads" />
-          </Form.Item>
-          <Form.Item label="监控自动化级别" name="automation">
-            <Select
-              options={[
-                { value: "none", label: "关闭监控" },
-                { value: "watch", label: "仅监控入库与自动关联" },
-                { value: "scrape", label: "监控入库 + 未收录时自动刮削" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="整理方式" name="moveMode">
-            <Select
-              options={[
-                { value: "move", label: "移动 (move)" },
-                { value: "copy", label: "复制 (copy)" },
-                { value: "hardlink", label: "硬链接 (hardlink)" },
-                { value: "symlink", label: "软链接 (symlink)" },
-                { value: "strm", label: "生成 STRM (strm)" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="视频路径模板" name="videoTemplate">
-            <Input />
-          </Form.Item>
-          <Form.Item label="整理时复制资源" name="copyResources">
-            <Select
-              mode="multiple"
-              options={[
-                { value: "poster", label: "海报 (poster.jpg)" },
-                { value: "thumb", label: "封面与背景图 (thumb.jpg / fanart.jpg)" },
-                { value: "extrafanart", label: "剧照 (extrafanart/)" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="最小文件大小过滤（MB，0 表示不限制）" name="minFileSize">
-            <InputNumber min={0} style={{ width: 160 }} />
-          </Form.Item>
-          <Space size="large">
-            <Form.Item label="自动整理" name="autoOrganize" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Form.Item label="写出 NFO" name="writeNfo" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Space>
-        </Form>
-      </Modal>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setFormOpen(false)}>
+              取消
+            </Button>
+            <Button onClick={() => void handleSubmitLib()} disabled={submitting}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <Modal
-        title={`编辑媒体库 · ${editingLib?.name ?? ""}`}
-        open={editingLib !== null}
-        onOk={() => void handleUpdate()}
-        onCancel={() => setEditingLib(null)}
-        confirmLoading={submitting}
-        destroyOnClose
-      >
-        <Form form={editForm} layout="vertical">
-          <Form.Item label="名称" name="name">
-            <Input />
-          </Form.Item>
-          <Form.Item label="监控自动化级别" name="automation">
-            <Select
-              options={[
-                { value: "none", label: "关闭监控" },
-                { value: "watch", label: "仅监控入库与自动关联" },
-                { value: "scrape", label: "监控入库 + 未收录时自动刮削" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="整理方式" name="moveMode">
-            <Select
-              options={[
-                { value: "move", label: "移动 (move)" },
-                { value: "copy", label: "复制 (copy)" },
-                { value: "hardlink", label: "硬链接 (hardlink)" },
-                { value: "symlink", label: "软链接 (symlink)" },
-                { value: "strm", label: "生成 STRM (strm)" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="视频路径模板" name="videoTemplate">
-            <Input />
-          </Form.Item>
-          <Form.Item label="整理时复制资源" name="copyResources">
-            <Select
-              mode="multiple"
-              options={[
-                { value: "poster", label: "海报 (poster.jpg)" },
-                { value: "thumb", label: "封面与背景图 (thumb.jpg / fanart.jpg)" },
-                { value: "extrafanart", label: "剧照 (extrafanart/)" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="最小文件大小过滤（MB，0 表示不限制）" name="minFileSize">
-            <InputNumber min={0} style={{ width: 160 }} />
-          </Form.Item>
-          <Space size="large">
-            <Form.Item label="自动整理" name="autoOrganize" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Form.Item label="写出 NFO" name="writeNfo" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Space>
-        </Form>
-      </Modal>
+      {/* Delete Library Confirm */}
+      <Dialog open={deleteLib !== null} onOpenChange={(o) => !o && setDeleteLib(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>移除「{deleteLib?.name}」</DialogTitle>
+            <DialogDescription>仅清除数据库索引，不删除磁盘文件。</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteLib(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDeleteLib()}>
+              移除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <Modal
-        title="手动指认番号"
-        open={bindTarget !== null}
-        onOk={() => void handleBind()}
-        onCancel={() => setBindTarget(null)}
-        confirmLoading={bindSubmitting}
-        destroyOnClose
-      >
-        <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-          <Typography.Text type="secondary">
-            文件：{bindTarget?.fileName}
-          </Typography.Text>
-          <Input
-            placeholder="输入番号，例如 SSIS-001"
-            value={bindNumber}
-            onChange={(e) => setBindNumber(e.target.value)}
-            onPressEnter={() => void handleBind()}
-            autoFocus
-          />
-          <Checkbox
-            checked={bindScrapeIfMissing}
-            onChange={(e) => setBindScrapeIfMissing(e.target.checked)}
-          >
-            若片库中尚无该番号，自动创建并提交多源刮削
-          </Checkbox>
-        </Space>
-      </Modal>
-      </Card>
+      {/* Bind Number Dialog */}
+      <Dialog open={bindTarget !== null} onOpenChange={(o) => !o && setBindTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>指认番号</DialogTitle>
+            <DialogDescription className="truncate font-mono text-xs">
+              {bindTarget?.fileName}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Input
+              value={bindNumber}
+              onChange={(e) => setBindNumber(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleBind();
+              }}
+              placeholder="SSIS-001"
+              className="font-mono"
+              autoFocus
+            />
+            <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+              <Checkbox
+                checked={bindScrapeIfMissing}
+                onCheckedChange={(v) => setBindScrapeIfMissing(v === true)}
+              />
+              <span>库中不存在时立即刮削</span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBindTarget(null)}>
+              取消
+            </Button>
+            <Button onClick={() => void handleBind()} disabled={bindSubmitting}>
+              确认
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Organize Path Preview Dialog */}
+      <Dialog open={previewModal !== null} onOpenChange={(o) => !o && setPreviewModal(null)}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{previewModal?.title}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="mb-1 text-muted-foreground">源路径</div>
+              <div className="break-all rounded-lg border border-border bg-muted/50 p-3 font-mono">
+                {previewModal?.src}
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 text-muted-foreground">目标路径</div>
+              <div className="break-all rounded-lg border border-accent/40 bg-accent/5 p-3 font-mono">
+                {previewModal?.dst}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setPreviewModal(null)}>关闭</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

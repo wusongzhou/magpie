@@ -1,36 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import {
-  App as AntdApp,
-  Button,
-  Card,
-  Col,
-  Empty,
-  Form,
-  Image,
-  Input,
-  InputNumber,
-  Popconfirm,
-  Row,
-  Select,
-  Space,
-  Spin,
-  Table,
-  Tabs,
-  Tooltip,
-  Typography,
-} from "antd";
-import type { ColumnsType } from "antd/es/table";
-import {
-  ArrowLeftOutlined,
-  CloudDownloadOutlined,
-  DeleteOutlined,
-  LockOutlined,
-  ReloadOutlined,
-  SaveOutlined,
-  SyncOutlined,
-  UnlockOutlined,
-} from "@ant-design/icons";
+import { ArrowLeft, Heart, Lock, Unlock } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "../lib/utils";
 import { Events } from "@wailsio/runtime";
 import { MetadataUpdated } from "../../bindings/events";
 import {
@@ -40,6 +12,26 @@ import {
   type RawSourceSnapshot,
   type UpdateMetadataRequest,
 } from "../../bindings/magpie/internal/app";
+import { Button } from "../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { Input, Textarea } from "../components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { TagInput } from "../components/ui/tag-input";
 
 const ALL_LOCKABLE_FIELDS = [
   "title",
@@ -59,7 +51,7 @@ const ALL_LOCKABLE_FIELDS = [
   "score",
 ];
 
-interface EditFormValues {
+interface EditFormState {
   title: string;
   originalTitle: string;
   releaseDate: string;
@@ -93,31 +85,44 @@ export default function DetailPage() {
   const { id } = useParams<{ id: string }>();
   const numericId = Number(id);
   const navigate = useNavigate();
-  const { message } = AntdApp.useApp();
 
   const [detail, setDetail] = useState<MetadataDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm<EditFormValues>();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [userTags, setUserTags] = useState<string[]>([]);
 
-  const syncForm = useCallback(
-    (d: MetadataDetail) => {
-      form.setFieldsValue({
-        title: d.item.title,
-        originalTitle: d.item.originalTitle,
-        releaseDate: d.item.releaseDate,
-        runtime: d.item.runtime,
-        studio: d.item.studio,
-        publisher: d.item.publisher,
-        series: d.item.series,
-        director: d.item.director,
-        actors: d.item.actors ?? [],
-        tags: d.item.tags ?? [],
-        plot: d.item.plot,
-      });
-    },
-    [form],
-  );
+  const [form, setForm] = useState<EditFormState>({
+    title: "",
+    originalTitle: "",
+    releaseDate: "",
+    runtime: 0,
+    studio: "",
+    publisher: "",
+    series: "",
+    director: "",
+    actors: [],
+    tags: [],
+    plot: "",
+  });
+
+  const syncForm = useCallback((d: MetadataDetail) => {
+    setForm({
+      title: d.item.title,
+      originalTitle: d.item.originalTitle,
+      releaseDate: d.item.releaseDate,
+      runtime: d.item.runtime,
+      studio: d.item.studio,
+      publisher: d.item.publisher,
+      series: d.item.series,
+      director: d.item.director,
+      actors: d.item.actors ?? [],
+      tags: d.item.tags ?? [],
+      plot: d.item.plot,
+    });
+    setUserTags(d.item.userTags ?? []);
+  }, []);
 
   const loadDetail = useCallback(async () => {
     if (!Number.isFinite(numericId) || numericId <= 0) return;
@@ -129,11 +134,11 @@ export default function DetailPage() {
         syncForm(res);
       }
     } catch (err) {
-      message.error(`加载详情失败: ${String(err)}`);
+      toast.error(`加载失败: ${String(err)}`);
     } finally {
       setLoading(false);
     }
-  }, [numericId, message, syncForm]);
+  }, [numericId, syncForm]);
 
   useEffect(() => {
     void loadDetail();
@@ -159,21 +164,13 @@ export default function DetailPage() {
   const toggleLock = async (field: string) => {
     if (!detail) return;
     const next = new Set(lockedSet);
-    if (next.has(field)) {
-      next.delete(field);
-    } else {
-      next.add(field);
-    }
+    if (next.has(field)) next.delete(field);
+    else next.add(field);
     try {
-      const updated = await MetadataService.SetLockedFields(
-        detail.item.id,
-        Array.from(next),
-      );
-      if (updated) {
-        setDetail(updated);
-      }
+      const updated = await MetadataService.SetLockedFields(detail.item.id, Array.from(next));
+      if (updated) setDetail(updated);
     } catch (err) {
-      message.error(`切换字段锁失败: ${String(err)}`);
+      toast.error(`操作失败: ${String(err)}`);
     }
   };
 
@@ -186,68 +183,66 @@ export default function DetailPage() {
       );
       if (updated) {
         setDetail(updated);
-        message.success(lockAll ? "已锁定全部字段" : "已解锁全部字段");
+        toast.success(lockAll ? "已全部锁定" : "已全部解锁");
       }
     } catch (err) {
-      message.error(`操作失败: ${String(err)}`);
+      toast.error(`操作失败: ${String(err)}`);
     }
   };
 
-  const handleSave = async (values: EditFormValues) => {
+  const handleSave = async () => {
     if (!detail) return;
     const item = detail.item;
     const req = emptyUpdateReq();
     let changed = false;
 
-    if (values.title !== item.title) {
-      req.title = values.title;
+    if (form.title !== item.title) {
+      req.title = form.title;
       changed = true;
     }
-    if (values.originalTitle !== item.originalTitle) {
-      req.originalTitle = values.originalTitle;
+    if (form.originalTitle !== item.originalTitle) {
+      req.originalTitle = form.originalTitle;
       changed = true;
     }
-    if (values.releaseDate !== item.releaseDate) {
-      req.releaseDate = values.releaseDate;
+    if (form.releaseDate !== item.releaseDate) {
+      req.releaseDate = form.releaseDate;
       changed = true;
     }
-    if ((values.runtime || 0) !== item.runtime) {
-      req.runtime = values.runtime || 0;
+    if ((form.runtime || 0) !== item.runtime) {
+      req.runtime = form.runtime || 0;
       changed = true;
     }
-    if (values.studio !== item.studio) {
-      req.studio = values.studio;
+    if (form.studio !== item.studio) {
+      req.studio = form.studio;
       changed = true;
     }
-    if (values.publisher !== item.publisher) {
-      req.publisher = values.publisher;
+    if (form.publisher !== item.publisher) {
+      req.publisher = form.publisher;
       changed = true;
     }
-    if (values.series !== item.series) {
-      req.series = values.series;
+    if (form.series !== item.series) {
+      req.series = form.series;
       changed = true;
     }
-    if (values.director !== item.director) {
-      req.director = values.director;
+    if (form.director !== item.director) {
+      req.director = form.director;
       changed = true;
     }
-    if (values.plot !== item.plot) {
-      req.plot = values.plot;
+    if (form.plot !== item.plot) {
+      req.plot = form.plot;
       changed = true;
     }
-    const prevActors = item.actors ?? [];
-    if (JSON.stringify(values.actors ?? []) !== JSON.stringify(prevActors)) {
-      req.actors = values.actors ?? [];
+    if (JSON.stringify(form.actors) !== JSON.stringify(item.actors ?? [])) {
+      req.actors = form.actors;
       changed = true;
     }
-    const prevTags = item.tags ?? [];
-    if (JSON.stringify(values.tags ?? []) !== JSON.stringify(prevTags)) {
-      req.tags = values.tags ?? [];
+    if (JSON.stringify(form.tags) !== JSON.stringify(item.tags ?? [])) {
+      req.tags = form.tags;
       changed = true;
     }
 
     if (!changed) {
-      message.info("没有字段发生变更");
+      toast.info("未发现变更");
       return;
     }
 
@@ -257,10 +252,10 @@ export default function DetailPage() {
       if (updated) {
         setDetail(updated);
         syncForm(updated);
-        message.success("已保存修改，并自动锁定已编辑字段");
+        toast.success("已保存并锁定变更字段");
       }
     } catch (err) {
-      message.error(`保存失败: ${String(err)}`);
+      toast.error(`保存失败: ${String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -274,13 +269,9 @@ export default function DetailPage() {
         sites: [],
         forceRefetch,
       });
-      message.success(
-        forceRefetch
-          ? `已提交强制重抓任务：${detail.item.number}`
-          : `已提交刮削/补抓任务：${detail.item.number}`,
-      );
+      toast.success(forceRefetch ? "已提交强制重抓" : "已提交刮削任务");
     } catch (err) {
-      message.error(`提交任务失败: ${String(err)}`);
+      toast.error(`提交失败: ${String(err)}`);
     }
   };
 
@@ -291,10 +282,10 @@ export default function DetailPage() {
       if (updated) {
         setDetail(updated);
         syncForm(updated);
-        message.success("已按当前优先级完成离线重新聚合");
+        toast.success("已完成离线重聚合");
       }
     } catch (err) {
-      message.error(`重新聚合失败: ${String(err)}`);
+      toast.error(`重聚合失败: ${String(err)}`);
     }
   };
 
@@ -302,10 +293,35 @@ export default function DetailPage() {
     if (!detail) return;
     try {
       await MetadataService.Delete(detail.item.id);
-      message.success(`已删除 ${detail.item.number}`);
+      toast.success(`已删除 ${detail.item.number}`);
       navigate("/");
     } catch (err) {
-      message.error(`删除失败: ${String(err)}`);
+      toast.error(`删除失败: ${String(err)}`);
+    }
+  };
+
+  const handleToggleFavorite = async () => {
+    if (!detail) return;
+    try {
+      const fav = await MetadataService.ToggleFavorite(detail.item.id);
+      toast.success(fav ? "已加入收藏" : "已取消收藏");
+      await loadDetail();
+    } catch (err) {
+      toast.error(`操作失败: ${String(err)}`);
+    }
+  };
+
+  const handleUserTagsChange = async (nextTags: string[]) => {
+    if (!detail) return;
+    setUserTags(nextTags);
+    try {
+      const updated = await MetadataService.SetUserTags(detail.item.id, nextTags);
+      if (updated) {
+        setDetail(updated);
+        setUserTags(updated.item.userTags ?? []);
+      }
+    } catch (err) {
+      toast.error(`更新标签失败: ${String(err)}`);
     }
   };
 
@@ -351,10 +367,10 @@ export default function DetailPage() {
       if (updated) {
         setDetail(updated);
         syncForm(updated);
-        message.success(`已采纳 ${src.site} 的值并锁定该字段`);
+        toast.success(`已采纳 ${src.site}`);
       }
     } catch (err) {
-      message.error(`采纳失败: ${String(err)}`);
+      toast.error(`采纳失败: ${String(err)}`);
     }
   };
 
@@ -362,51 +378,45 @@ export default function DetailPage() {
     const src = detail?.item.fieldSources?.[fieldKey];
     const isLocked = lockedSet.has(fieldKey);
     return (
-      <Space size={8}>
-        <span style={{ fontWeight: 500 }}>{label}</span>
-        {src && (
-          <span className={`mp-pill-tag mp-mono ${src === "manual" ? "accent" : ""}`}>
-            {src}
-          </span>
-        )}
-        <Tooltip title={isLocked ? "已锁定（点击解锁）" : "未锁定（点击锁定）"}>
-          <Button
-            type="text"
-            size="small"
-            icon={
-              isLocked ? (
-                <LockOutlined style={{ color: "var(--mp-accent)" }} />
-              ) : (
-                <UnlockOutlined style={{ color: "var(--mp-ink-3)" }} />
-              )
-            }
-            onClick={(e) => {
-              e.preventDefault();
-              void toggleLock(fieldKey);
-            }}
-          />
-        </Tooltip>
-      </Space>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-muted-foreground">{label}</span>
+          {src && (
+            <span className="font-mono text-[10px] text-accent/80">{src}</span>
+          )}
+        </div>
+        <button
+          type="button"
+          title={isLocked ? "已锁定" : "未锁定"}
+          onClick={() => void toggleLock(fieldKey)}
+          className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+        >
+          {isLocked ? (
+            <Lock className="h-3 w-3 text-accent" />
+          ) : (
+            <Unlock className="h-3 w-3 opacity-50" />
+          )}
+        </button>
+      </div>
     );
   };
 
   if (loading && !detail) {
-    return (
-      <div style={{ textAlign: "center", padding: 80 }}>
-        <Spin size="large" />
-      </div>
-    );
+    return <div className="py-28 text-center font-serif text-lg text-muted-foreground">加载中</div>;
   }
 
   if (!detail) {
     return (
-      <Card>
-        <Empty description="未找到该元数据条目">
-          <Button type="primary" className="mp-btn-ink" onClick={() => navigate("/")}>
-            返回片库
-          </Button>
-        </Empty>
-      </Card>
+      <div className="py-28 text-center">
+        <p className="font-serif text-xl">未找到档案</p>
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="mt-4 text-sm text-accent hover:underline cursor-pointer"
+        >
+          ← 返回片库
+        </button>
+      </div>
     );
   }
 
@@ -414,16 +424,12 @@ export default function DetailPage() {
   const coverSrc = item.thumbLocalUrl || item.posterLocalUrl;
   const posterSrc = item.posterLocalUrl;
   const sources = detail.sources ?? [];
+  const allLocalStills = Object.values(detail.extrafanartLocal ?? {}).flatMap((v) => v ?? []);
 
-  type CompareRow = {
-    key: string;
-    label: string;
-    current: string;
-  };
-  const compareFields: CompareRow[] = [
+  const compareFields = [
     { key: "title", label: "标题", current: item.title },
     { key: "release_date", label: "发行日期", current: item.releaseDate },
-    { key: "runtime", label: "时长(分)", current: item.runtime ? String(item.runtime) : "" },
+    { key: "runtime", label: "时长", current: item.runtime ? `${item.runtime} min` : "" },
     { key: "studio", label: "制作商", current: item.studio },
     { key: "publisher", label: "发行商", current: item.publisher },
     { key: "series", label: "系列", current: item.series },
@@ -439,7 +445,7 @@ export default function DetailPage() {
       case "release_date":
         return src.releaseDate;
       case "runtime":
-        return src.runtime ? String(src.runtime) : "";
+        return src.runtime ? `${src.runtime} min` : "";
       case "studio":
         return src.studio;
       case "publisher":
@@ -457,323 +463,344 @@ export default function DetailPage() {
     }
   };
 
-  const compareColumns: ColumnsType<CompareRow> = [
-    { title: "字段", dataIndex: "label", key: "label", width: 100 },
-    {
-      title: "当前聚合值",
-      dataIndex: "current",
-      key: "current",
-      render: (val: string, row) => (
-        <Space direction="vertical" size={4}>
-          <span>{val || "-"}</span>
-          {item.fieldSources?.[row.key] && (
-            <span className="mp-pill-tag mp-mono">{item.fieldSources[row.key]}</span>
-          )}
-        </Space>
-      ),
-    },
-    ...sources.map((src) => ({
-      title: src.site.toUpperCase(),
-      key: src.site,
-      render: (_: unknown, row: CompareRow) => {
-        const text = getSourceFieldText(src, row.key);
-        return (
-          <Space direction="vertical" size={4}>
-            <span>{text || "-"}</span>
-            {text && (
-              <Button
-                size="small"
-                type="link"
-                style={{ padding: 0, height: "auto" }}
-                onClick={() => void adoptFromSource(row.key, src)}
-              >
-                采纳此值
-              </Button>
-            )}
-          </Space>
-        );
-      },
-    })),
-  ];
-
-  const allLocalStills = Object.values(detail.extrafanartLocal ?? {}).flatMap((v) => v ?? []);
-
   return (
     <div>
       {/* Editorial Dossier Header */}
-      <div className="mp-editorial-header">
-        <div>
-          <Space size={10} style={{ marginBottom: 10 }}>
-            <Button
-              size="small"
-              icon={<ArrowLeftOutlined />}
-              onClick={() => navigate("/")}
-            >
-              返回片库
-            </Button>
-            <span className="mp-pill-tag accent mp-mono">{item.number}</span>
-            <span className="mp-pill-tag">{item.contentType}</span>
-            <span className={`mp-pill-tag ${item.mediaFileCount > 0 ? "linked" : ""}`}>
-              {item.mediaFileCount} 个本地文件
-            </span>
-          </Space>
-          <h1 className="mp-editorial-title" style={{ fontSize: 26 }}>
-            {item.title || item.number}
-          </h1>
-        </div>
+      <div className="border-b border-border pb-7">
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          片库
+        </button>
 
-        <Space wrap size={8}>
-          <Button icon={<ReloadOutlined />} onClick={() => void loadDetail()}>
-            刷新
-          </Button>
-          <Button
-            type="primary"
-            className="mp-btn-ink"
-            icon={<CloudDownloadOutlined />}
-            onClick={() => void handleScrape(false)}
-          >
-            刮削 / 补抓
-          </Button>
-          <Button icon={<SyncOutlined />} onClick={() => void handleScrape(true)}>
-            强制重抓
-          </Button>
-          <Button onClick={() => void handleReaggregate()} disabled={sources.length === 0}>
-            离线重聚合
-          </Button>
-          <Button icon={<LockOutlined />} onClick={() => void setAllLocks(true)}>
-            全锁
-          </Button>
-          <Button icon={<UnlockOutlined />} onClick={() => void setAllLocks(false)}>
-            全解
-          </Button>
-          <Popconfirm
-            title={`确定删除 ${item.number}？`}
-            description="仅删除元数据条目，关联的本地视频索引会解除绑定，磁盘文件不受影响。"
-            onConfirm={() => void handleDelete()}
-          >
-            <Button danger icon={<DeleteOutlined />}>
+        <div className="flex flex-wrap items-end justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
+              <span className="font-medium text-accent">{item.number}</span>
+              <span className="text-border-strong">/</span>
+              <span>{item.contentType}</span>
+              <span className="text-border-strong">/</span>
+              <span>{item.mediaFileCount} 本地</span>
+            </div>
+            <h1 className="font-serif text-3xl font-normal tracking-tight text-foreground">
+              {item.title || item.number}
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleToggleFavorite()}
+            >
+              <Heart
+                className={cn(
+                  "h-3.5 w-3.5",
+                  item.isFavorite && "fill-accent text-accent",
+                )}
+              />
+              {item.isFavorite ? "已收藏" : "收藏"}
+            </Button>
+            <Button size="sm" onClick={() => void handleScrape(false)}>
+              刮削
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void handleScrape(true)}>
+              重抓
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleReaggregate()}
+              disabled={sources.length === 0}
+            >
+              重聚合
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void setAllLocks(true)}>
+              全锁
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void setAllLocks(false)}>
+              全解
+            </Button>
+            <Button variant="ghost" size="sm" className="hover:text-destructive" onClick={() => setDeleteOpen(true)}>
               删除
             </Button>
-          </Popconfirm>
-        </Space>
+          </div>
+        </div>
       </div>
 
-      <Row gutter={[24, 24]}>
-        <Col xs={24} lg={8}>
-          <Card>
-            <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-              {coverSrc ? (
-                <Image
-                  src={coverSrc}
-                  alt={item.number}
-                  style={{ width: "100%", borderRadius: 10, objectFit: "cover" }}
-                />
-              ) : (
-                <div
-                  className="mp-poster-placeholder"
-                  style={{ height: 240, borderRadius: 10 }}
-                >
-                  <span className="mp-mono" style={{ fontSize: 20, fontWeight: 600 }}>
-                    {item.number}
+      {/* Open 12-Column Magazine Layout */}
+      <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-12">
+        <aside className="space-y-6 lg:col-span-4">
+          {coverSrc ? (
+            <img
+              src={coverSrc}
+              alt={item.number}
+              onClick={() => setLightboxSrc(coverSrc)}
+              className="w-full cursor-zoom-in rounded-lg border border-border object-cover"
+            />
+          ) : (
+            <div className="flex aspect-[3/4] w-full items-center justify-center rounded-lg border border-border bg-muted">
+              <span className="font-mono text-base text-muted-foreground">{item.number}</span>
+            </div>
+          )}
+
+          {posterSrc && posterSrc !== coverSrc && (
+            <div className="space-y-2">
+              <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                Poster
+              </div>
+              <img
+                src={posterSrc}
+                alt={`${item.number} poster`}
+                onClick={() => setLightboxSrc(posterSrc)}
+                className="max-h-72 cursor-zoom-in rounded-lg border border-border object-cover"
+              />
+            </div>
+          )}
+
+          {Object.keys(detail.scores ?? {}).length > 0 && (
+            <div className="divide-y divide-border border-t border-border pt-2">
+              {Object.entries(detail.scores ?? {}).map(([site, score]) => (
+                <div key={site} className="flex items-baseline justify-between py-2.5">
+                  <span className="font-mono text-xs uppercase text-muted-foreground">
+                    {site}
                   </span>
-                  <span style={{ fontSize: 12, color: "var(--mp-ink-3)" }}>
-                    暂无本地封面
+                  <span className="font-serif text-xl text-foreground">
+                    {score ?? 0}
+                    <span className="ml-1 font-sans text-xs text-muted-foreground">/ 10</span>
                   </span>
                 </div>
-              )}
+              ))}
+            </div>
+          )}
+        </aside>
 
-              {posterSrc && posterSrc !== coverSrc && (
+        <div className="lg:col-span-8">
+          <Tabs defaultValue="edit">
+            <TabsList>
+              <TabsTrigger value="edit">档案</TabsTrigger>
+              <TabsTrigger value="compare">多源 ({sources.length})</TabsTrigger>
+              <TabsTrigger value="stills">剧照 ({allLocalStills.length})</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="edit" className="space-y-5 pt-7">
+              <div>
+                {renderFieldLabel("标题", "title")}
+                <Input
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                />
+              </div>
+              <div>
+                {renderFieldLabel("原标题", "original_title")}
+                <Input
+                  value={form.originalTitle}
+                  onChange={(e) => setForm({ ...form, originalTitle: e.target.value })}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div>
-                  <Typography.Text
-                    style={{
-                      display: "block",
-                      marginBottom: 8,
-                      fontSize: 12,
-                      color: "var(--mp-ink-3)",
-                    }}
-                  >
-                    竖版海报
-                  </Typography.Text>
-                  <Image
-                    src={posterSrc}
-                    alt={`${item.number} poster`}
-                    style={{ maxHeight: 280, borderRadius: 10 }}
+                  {renderFieldLabel("发行日期", "release_date")}
+                  <Input
+                    value={form.releaseDate}
+                    onChange={(e) => setForm({ ...form, releaseDate: e.target.value })}
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono"
                   />
                 </div>
-              )}
+                <div>
+                  {renderFieldLabel("时长（分钟）", "runtime")}
+                  <Input
+                    type="number"
+                    min={0}
+                    value={form.runtime}
+                    onChange={(e) => setForm({ ...form, runtime: Number(e.target.value) || 0 })}
+                    className="font-mono"
+                  />
+                </div>
+                <div>
+                  {renderFieldLabel("制作商", "studio")}
+                  <Input
+                    value={form.studio}
+                    onChange={(e) => setForm({ ...form, studio: e.target.value })}
+                  />
+                </div>
+                <div>
+                  {renderFieldLabel("发行商", "publisher")}
+                  <Input
+                    value={form.publisher}
+                    onChange={(e) => setForm({ ...form, publisher: e.target.value })}
+                  />
+                </div>
+                <div>
+                  {renderFieldLabel("系列", "series")}
+                  <Input
+                    value={form.series}
+                    onChange={(e) => setForm({ ...form, series: e.target.value })}
+                  />
+                </div>
+                <div>
+                  {renderFieldLabel("导演", "director")}
+                  <Input
+                    value={form.director}
+                    onChange={(e) => setForm({ ...form, director: e.target.value })}
+                  />
+                </div>
+              </div>
 
-              {Object.keys(detail.scores ?? {}).length > 0 && (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                    gap: 10,
-                    paddingTop: 8,
-                    borderTop: "1px solid var(--mp-border)",
-                  }}
-                >
-                  {Object.entries(detail.scores ?? {}).map(([site, score]) => (
-                    <div
-                      key={site}
-                      style={{
-                        background: "var(--mp-subtle)",
-                        borderRadius: 10,
-                        padding: "10px 14px",
-                      }}
-                    >
-                      <div className="mp-stat-label" style={{ marginBottom: 2 }}>
-                        {site.toUpperCase()}
-                      </div>
-                      <div className="mp-serif" style={{ fontSize: 22, fontWeight: 500 }}>
-                        {score ?? 0}{" "}
-                        <span style={{ fontSize: 12, color: "var(--mp-ink-3)" }}>/ 10</span>
-                      </div>
-                    </div>
+              <div>
+                {renderFieldLabel("演员", "actors")}
+                <TagInput
+                  value={form.actors}
+                  onChange={(actors) => setForm({ ...form, actors })}
+                />
+              </div>
+              <div>
+                {renderFieldLabel("标签", "tags")}
+                <TagInput
+                  value={form.tags}
+                  onChange={(tags) => setForm({ ...form, tags })}
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted-foreground">
+                  我的标签（与刮削隔离）
+                </div>
+                <TagInput
+                  value={userTags}
+                  onChange={(next) => void handleUserTagsChange(next)}
+                  placeholder="输入自定义标签后回车"
+                />
+              </div>
+              <div>
+                {renderFieldLabel("简介", "plot")}
+                <Textarea
+                  rows={4}
+                  value={form.plot}
+                  onChange={(e) => setForm({ ...form, plot: e.target.value })}
+                />
+              </div>
+
+              <div className="pt-2">
+                <Button onClick={() => void handleSave()} disabled={saving}>
+                  {saving ? "保存中..." : "保存"}
+                </Button>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="compare" className="pt-6">
+              {sources.length === 0 ? (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  暂无多源快照
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-24">字段</TableHead>
+                      <TableHead>当前</TableHead>
+                      {sources.map((src) => (
+                        <TableHead key={src.site}>{src.site}</TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {compareFields.map((row) => (
+                      <TableRow key={row.key}>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {row.label}
+                        </TableCell>
+                        <TableCell>
+                          <div>{row.current || "—"}</div>
+                          {item.fieldSources?.[row.key] && (
+                            <span className="font-mono text-[10px] text-accent/80">
+                              {item.fieldSources[row.key]}
+                            </span>
+                          )}
+                        </TableCell>
+                        {sources.map((src) => {
+                          const text = getSourceFieldText(src, row.key);
+                          return (
+                            <TableCell key={src.site}>
+                              <div>{text || "—"}</div>
+                              {text && (
+                                <button
+                                  type="button"
+                                  onClick={() => void adoptFromSource(row.key, src)}
+                                  className="mt-1 text-[11px] text-accent hover:underline cursor-pointer"
+                                >
+                                  采纳
+                                </button>
+                              )}
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </TabsContent>
+
+            <TabsContent value="stills" className="pt-6">
+              {allLocalStills.length === 0 ? (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  尚无本地剧照
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {allLocalStills.map((url) => (
+                    <img
+                      key={url}
+                      src={url}
+                      alt="still"
+                      onClick={() => setLightboxSrc(url)}
+                      className="h-32 w-full cursor-zoom-in rounded-lg border border-border object-cover transition-opacity hover:opacity-90"
+                    />
                   ))}
                 </div>
               )}
-            </Space>
-          </Card>
-        </Col>
+            </TabsContent>
+          </Tabs>
+        </div>
+      </div>
 
-        <Col xs={24} lg={16}>
-          <Card>
-            <Tabs
-              items={[
-                {
-                  key: "edit",
-                  label: "元数据与字段锁",
-                  children: (
-                    <Form
-                      form={form}
-                      layout="vertical"
-                      onFinish={(vals) => void handleSave(vals)}
-                    >
-                      <Form.Item label={renderFieldLabel("标题", "title")} name="title">
-                        <Input />
-                      </Form.Item>
-                      <Form.Item
-                        label={renderFieldLabel("原标题", "original_title")}
-                        name="originalTitle"
-                      >
-                        <Input />
-                      </Form.Item>
-                      <Row gutter={16}>
-                        <Col xs={24} sm={12}>
-                          <Form.Item
-                            label={renderFieldLabel("发行日期", "release_date")}
-                            name="releaseDate"
-                          >
-                            <Input placeholder="YYYY-MM-DD" className="mp-mono" />
-                          </Form.Item>
-                        </Col>
-                        <Col xs={24} sm={12}>
-                          <Form.Item
-                            label={renderFieldLabel("时长（分钟）", "runtime")}
-                            name="runtime"
-                          >
-                            <InputNumber min={0} style={{ width: "100%" }} />
-                          </Form.Item>
-                        </Col>
-                      </Row>
-                      <Row gutter={16}>
-                        <Col xs={24} sm={12}>
-                          <Form.Item label={renderFieldLabel("制作商", "studio")} name="studio">
-                            <Input />
-                          </Form.Item>
-                        </Col>
-                        <Col xs={24} sm={12}>
-                          <Form.Item
-                            label={renderFieldLabel("发行商", "publisher")}
-                            name="publisher"
-                          >
-                            <Input />
-                          </Form.Item>
-                        </Col>
-                      </Row>
-                      <Row gutter={16}>
-                        <Col xs={24} sm={12}>
-                          <Form.Item label={renderFieldLabel("系列", "series")} name="series">
-                            <Input />
-                          </Form.Item>
-                        </Col>
-                        <Col xs={24} sm={12}>
-                          <Form.Item label={renderFieldLabel("导演", "director")} name="director">
-                            <Input />
-                          </Form.Item>
-                        </Col>
-                      </Row>
-                      <Form.Item label={renderFieldLabel("演员", "actors")} name="actors">
-                        <Select mode="tags" tokenSeparators={[","]} placeholder="输入后回车添加" />
-                      </Form.Item>
-                      <Form.Item label={renderFieldLabel("标签", "tags")} name="tags">
-                        <Select mode="tags" tokenSeparators={[","]} placeholder="输入后回车添加" />
-                      </Form.Item>
-                      <Form.Item label={renderFieldLabel("简介", "plot")} name="plot">
-                        <Input.TextArea rows={4} />
-                      </Form.Item>
-                      <Form.Item style={{ marginBottom: 0 }}>
-                        <Button
-                          type="primary"
-                          className="mp-btn-ink"
-                          htmlType="submit"
-                          icon={<SaveOutlined />}
-                          loading={saving}
-                        >
-                          保存修改（自动锁定变更字段）
-                        </Button>
-                      </Form.Item>
-                    </Form>
-                  ),
-                },
-                {
-                  key: "compare",
-                  label: `多源对比 (${sources.length})`,
-                  children:
-                    sources.length === 0 ? (
-                      <Empty description="暂无多源快照，点击上方「刮削 / 补抓」获取站点数据" />
-                    ) : (
-                      <Table
-                        rowKey="key"
-                        size="small"
-                        columns={compareColumns}
-                        dataSource={compareFields}
-                        pagination={false}
-                        scroll={{ x: true }}
-                      />
-                    ),
-                },
-                {
-                  key: "stills",
-                  label: `本地剧照 (${allLocalStills.length})`,
-                  children:
-                    allLocalStills.length === 0 ? (
-                      <Empty description="尚未下载本地剧照（可在设置中勾选下载 extrafanart 后重新刮削）" />
-                    ) : (
-                      <Image.PreviewGroup>
-                        <Row gutter={[12, 12]}>
-                          {allLocalStills.map((url) => (
-                            <Col xs={12} sm={8} md={6} key={url}>
-                              <Image
-                                src={url}
-                                style={{
-                                  width: "100%",
-                                  height: 110,
-                                  objectFit: "cover",
-                                  borderRadius: 8,
-                                }}
-                              />
-                            </Col>
-                          ))}
-                        </Row>
-                      </Image.PreviewGroup>
-                    ),
-                },
-              ]}
+      {/* Lightbox Dialog */}
+      <Dialog open={lightboxSrc !== null} onOpenChange={(o) => !o && setLightboxSrc(null)}>
+        <DialogContent className="max-w-4xl border-none bg-transparent p-2 shadow-none">
+          {lightboxSrc && (
+            <img
+              src={lightboxSrc}
+              alt="preview"
+              className="mx-auto max-h-[84vh] rounded-lg object-contain"
             />
-          </Card>
-        </Col>
-      </Row>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirm Dialog */}
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除 {item.number}</DialogTitle>
+            <DialogDescription>
+              仅移除数据库条目，磁盘视频文件不受影响。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
+              取消
+            </Button>
+            <Button variant="destructive" onClick={() => void handleDelete()}>
+              删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

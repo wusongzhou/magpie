@@ -40,6 +40,10 @@ export function OrganizeFiles(fileIDs: number[] | null): $CancellablePromise<$mo
     return $Call.ByID(1337412864, fileIDs);
 }
 
+export function PickDirectory(): $CancellablePromise<string> {
+    return $Call.ByID(834114432);
+}
+
 export function PreviewOrganizePath(fileID: number): $CancellablePromise<string> {
     return $Call.ByID(3699076170, fileID);
 }
