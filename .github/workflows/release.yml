@@ -15,45 +15,59 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
+  build-windows-binary:
+    runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
       clean: ${{ steps.ver.outputs.clean }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Resolve version
         id: ver
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $tag = "${{ inputs.tag }}"
-          } else {
-            $tag = "${{ github.ref_name }}"
-          }
-          $clean = $tag.TrimStart("v")
-          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
-          Write-Output "clean=$clean" >> $env:GITHUB_OUTPUT
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          CLEAN="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "clean=$CLEAN" >> "$GITHUB_OUTPUT"
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          check-latest: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install Wails v3 CLI & WiX Toolset
+      - name: Cache Bun Dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Cache Wails v3 CLI
+        id: cache-wails3
+        uses: actions/cache@v6
+        with:
+          path: ~/go/bin/wails3
+          key: wails3-v3.2.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Wails v3 CLI
+        if: steps.cache-wails3.outputs.cache-hit != 'true'
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
-          dotnet tool install --global wix --version 5.0.2
+          mkdir -p "$HOME/go/bin"
+          GOBIN="$HOME/go/bin" GOMODCACHE=/tmp/wails3-modcache \
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          rm -rf /tmp/wails3-modcache
 
       - name: Build Frontend
         working-directory: frontend
@@ -64,34 +78,87 @@ jobs:
       - name: Run Go Tests (Zero CGO)
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 ./...
+        run: go test -count=1 ./internal/...
 
-      - name: Update Windows Version Info
+      - name: Update Windows Version Info & Cross-Compile Binary
         run: |
-          $v = "${{ steps.ver.outputs.clean }}"
-          $parts = $v.Split("-")[0].Split(".")
-          $v4 = "$($parts[0]).$($parts[1]).$($parts[2]).0"
-          $info = Get-Content build/windows/info.json -Raw | ConvertFrom-Json
-          $info.fixed.file_version = $v4
-          $info.fixed.product_version = $v4
-          $info.info."0409".FileVersion = $v
-          $info.info."0409".ProductVersion = $v
-          $info | ConvertTo-Json -Depth 5 | Set-Content build/windows/info.json -Encoding UTF8
+          TAG="${{ steps.ver.outputs.tag }}"
+          V="${{ steps.ver.outputs.clean }}"
+          BASE="${V%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          V4="${MAJOR:-0}.${MINOR:-0}.${PATCH:-0}.0"
 
-      - name: Build Windows Production Binary
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out wails_windows_amd64.syso
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $tag = "${{ steps.ver.outputs.tag }}"
-          go build -tags production -trimpath -ldflags="-w -s -H windowsgui -X magpie/internal/app.AppVersion=$tag" -o dist/magpie.exe .
-          Remove-Item -Force -ErrorAction SilentlyContinue wails_windows_amd64.syso
+          jq --arg v4 "$V4" --arg v "$V" \
+            '.fixed.file_version = $v4 | .fixed.product_version = $v4 | .info["0409"].FileVersion = $v | .info["0409"].ProductVersion = $v' \
+            build/windows/info.json > build/windows/info.json.tmp
+          mv build/windows/info.json.tmp build/windows/info.json
 
-      - name: Package MSI Installer & Portable Archive
+          "$HOME/go/bin/wails3" generate syso \
+            -arch amd64 \
+            -icon build/windows/icon.ico \
+            -manifest build/windows/wails.exe.manifest \
+            -info build/windows/info.json \
+            -out wails_windows_amd64.syso
+
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
+            -tags production -trimpath -buildvcs=false \
+            -ldflags="-w -s -H windowsgui -X magpie/internal/app.AppVersion=$TAG" \
+            -o dist/magpie.exe .
+          rm -f wails_windows_amd64.syso
+
+          zip -j -9 "dist/magpie-${TAG}-windows-amd64.zip" dist/magpie.exe
+
+      - name: Upload Windows Binary (for MSI)
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: dist/magpie.exe
+          retention-days: 1
+
+      - name: Upload Windows Portable Archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-zip
+          path: dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.zip
+          retention-days: 1
+
+  package-windows-msi:
+    needs: [build-windows-binary]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout Windows Packaging Assets
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            build/windows
+
+      - name: Download Windows Binary
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-exe
+          path: dist
+
+      - name: Cache WiX Toolset
+        id: cache-wix
+        uses: actions/cache@v6
+        with:
+          path: ~/.dotnet/tools
+          key: wix-5.0.2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install WiX Toolset
+        if: steps.cache-wix.outputs.cache-hit != 'true'
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Package MSI Installer
         run: |
-          $tag = "${{ steps.ver.outputs.tag }}"
-          $v = "${{ steps.ver.outputs.clean }}"
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $tag = "${{ needs.build-windows-binary.outputs.tag }}"
+          $v = "${{ needs.build-windows-binary.outputs.clean }}"
           $parts = $v.Split("-")[0].Split(".")
           $msiVer = "$($parts[0]).$($parts[1]).$($parts[2]).0"
 
@@ -103,24 +170,20 @@ jobs:
             -d "IconPath=build/windows/icon.ico" `
             -o "dist/$msiName"
 
-          $zipName = "magpie-$tag-windows-amd64.zip"
-          Compress-Archive -Path dist/magpie.exe -DestinationPath "dist/$zipName" -Force
-
-      - name: Upload Windows Release Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload Windows MSI Installer
+        uses: actions/upload-artifact@v7
         with:
-          name: windows-dist
-          path: |
-            dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.msi
-            dist/magpie-${{ steps.ver.outputs.tag }}-windows-amd64.zip
+          name: windows-msi
+          path: dist/magpie-${{ needs.build-windows-binary.outputs.tag }}-windows-amd64.msi
+          retention-days: 1
 
   build-android:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Resolve version
         id: ver
@@ -145,22 +208,45 @@ jobs:
           echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          check-latest: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Cache Bun Dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            build/android/**/*.gradle*
+            build/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Cache Wails v3 CLI
+        id: cache-wails3
+        uses: actions/cache@v6
+        with:
+          path: ~/go/bin/wails3
+          key: wails3-v3.2.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install Wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+        if: steps.cache-wails3.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/go/bin"
+          GOBIN="$HOME/go/bin" GOMODCACHE=/tmp/wails3-modcache \
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          rm -rf /tmp/wails3-modcache
 
       - name: Build Frontend
         working-directory: frontend
@@ -170,7 +256,7 @@ jobs:
 
       - name: Generate Android Overlay & Build libwails.so (arm64-v8a)
         run: |
-          wails3 android overlay:gen -out build/android/overlay.json -config build/config.yml
+          "$HOME/go/bin/wails3" android overlay:gen -out build/android/overlay.json -config build/config.yml
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           NDK_ROOT="${ANDROID_NDK_HOME:-}"
@@ -229,30 +315,37 @@ jobs:
           rm -f /tmp/magpie-release.keystore
 
       - name: Upload Android Release Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-dist
           path: dist/magpie-${{ steps.ver.outputs.tag }}-android-arm64-v8a.apk
+          retention-days: 1
 
   publish-release:
-    needs: [build-windows, build-android]
+    needs: [build-windows-binary, package-windows-msi, build-android]
     runs-on: ubuntu-latest
     steps:
-      - name: Download Windows Artifacts
-        uses: actions/download-artifact@v4
+      - name: Download Windows Portable Archive
+        uses: actions/download-artifact@v8
         with:
-          name: windows-dist
+          name: windows-zip
           path: dist
 
-      - name: Download Android Artifacts
-        uses: actions/download-artifact@v4
+      - name: Download Windows MSI Installer
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-msi
+          path: dist
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v8
         with:
           name: android-dist
           path: dist
 
       - name: Generate SHA256SUMS.txt & latest.json
         run: |
-          TAG="${{ needs.build-windows.outputs.tag }}"
+          TAG="${{ needs.build-windows-binary.outputs.tag }}"
           REPO="${{ github.repository }}"
           MSI_NAME="magpie-${TAG}-windows-amd64.msi"
           ZIP_NAME="magpie-${TAG}-windows-amd64.zip"
@@ -303,14 +396,14 @@ jobs:
           EOF
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ needs.build-windows.outputs.tag }}
-          name: Magpie ${{ needs.build-windows.outputs.tag }}
+          tag_name: ${{ needs.build-windows-binary.outputs.tag }}
+          name: Magpie ${{ needs.build-windows-binary.outputs.tag }}
           generate_release_notes: true
           files: |
-            dist/magpie-${{ needs.build-windows.outputs.tag }}-windows-amd64.msi
-            dist/magpie-${{ needs.build-windows.outputs.tag }}-windows-amd64.zip
-            dist/magpie-${{ needs.build-windows.outputs.tag }}-android-arm64-v8a.apk
+            dist/magpie-${{ needs.build-windows-binary.outputs.tag }}-windows-amd64.msi
+            dist/magpie-${{ needs.build-windows-binary.outputs.tag }}-windows-amd64.zip
+            dist/magpie-${{ needs.build-windows-binary.outputs.tag }}-android-arm64-v8a.apk
             dist/SHA256SUMS.txt
             dist/latest.json
