@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"magpie/internal/core/applog"
 	"magpie/internal/core/config"
 	"magpie/internal/core/mediaserver"
 	"magpie/internal/core/resource"
@@ -94,10 +95,24 @@ func (s *SystemService) TestMediaServer(cfg config.MediaServerConfig) (string, e
 	client := mediaserver.NewClient(cfg)
 	info, err := client.TestConnection(context.Background())
 	if err != nil {
+		applog.Warn("mediaserver", "连接测试失败: %v", err)
 		return "", err
 	}
 	if info.ServerName != "" {
-		return fmt.Sprintf("%s %s", info.ServerName, info.Version), nil
+		msg := fmt.Sprintf("%s %s", info.ServerName, info.Version)
+		applog.Info("mediaserver", "连接测试成功: %s", msg)
+		return msg, nil
 	}
+	applog.Info("mediaserver", "连接测试成功")
 	return "连接成功", nil
+}
+
+func (s *SystemService) ListLogs(level string, module string, keyword string, limit int) []applog.Entry {
+	return applog.List(level, module, keyword, limit)
+}
+
+func (s *SystemService) ClearLogs() error {
+	applog.Clear()
+	applog.Info("system", "日志已清空")
+	return nil
 }

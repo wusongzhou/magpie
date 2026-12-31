@@ -90,6 +90,7 @@ type MetadataDetail struct {
 }
 
 type UpdateMetadataRequest struct {
+	ContentType   *string   `json:"contentType"`
 	Title         *string   `json:"title"`
 	OriginalTitle *string   `json:"originalTitle"`
 	ReleaseDate   *string   `json:"releaseDate"`
@@ -431,6 +432,77 @@ func (s *MetadataService) CreateStub(number string) (*MetadataItem, error) {
 	return &item, nil
 }
 
+// CreateVariant explicitly creates an additional metadata entry for a number that may already exist
+// (for handling studio collisions or censored vs uncensored editions of the same number).
+func (s *MetadataService) CreateVariant(number string, contentType string, studio string) (*MetadataItem, error) {
+	trimmed := parsing.ExtractNumberFromText(number)
+	if trimmed == "" {
+		return nil, fmt.Errorf("番号不能为空")
+	}
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	if ct == "" {
+		ct = parsing.GuessContentType(trimmed)
+	}
+	row := model.Metadata{
+		Number:      trimmed,
+		ContentType: ct,
+		Title:       trimmed,
+		Studio:      strings.TrimSpace(studio),
+	}
+	if row.Studio != "" {
+		row.FieldSources = map[string]string{aggregate.FieldStudio: "manual"}
+		row.LockedFields = []string{aggregate.FieldStudio}
+	}
+	if err := s.db.Create(&row).Error; err != nil {
+		return nil, fmt.Errorf("创建同号条目失败: %w", err)
+	}
+	item := toMetadataItem(row, 0, nil, nil)
+	return &item, nil
+}
+
+// ListByNumber returns all metadata entries sharing the same case-insensitive number.
+func (s *MetadataService) ListByNumber(number string) ([]MetadataItem, error) {
+	trimmed := strings.TrimSpace(number)
+	if trimmed == "" {
+		return []MetadataItem{}, nil
+	}
+	var rows []model.Metadata
+	if err := s.db.Where("number = ? COLLATE NOCASE", trimmed).Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	counts := make(map[uint]int64, len(rows))
+	ids := make([]uint, 0, len(rows))
+	var allURLs []string
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		allURLs = append(allURLs, r.PosterURLs...)
+		allURLs = append(allURLs, r.ThumbURLs...)
+	}
+	if len(ids) > 0 {
+		type countRow struct {
+			MetadataID uint
+			Cnt        int64
+		}
+		var cntRows []countRow
+		_ = s.db.Model(&model.MediaFile{}).
+			Select("metadata_id, COUNT(*) AS cnt").
+			Where("metadata_id IN ?", ids).
+			Group("metadata_id").
+			Scan(&cntRows).Error
+		for _, cr := range cntRows {
+			counts[cr.MetadataID] = cr.Cnt
+		}
+	}
+	resLookup := s.resStore.LookupLocalURLs(allURLs)
+	userTagsMap := s.loadUserTagsForIDs(ids)
+
+	out := make([]MetadataItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toMetadataItem(r, counts[r.ID], resLookup, userTagsMap[r.ID]))
+	}
+	return out, nil
+}
+
 func (s *MetadataService) getOrCreateUserTag(tx *gorm.DB, name string) (model.UserTag, error) {
 	var ut model.UserTag
 	err := tx.Where("name = ?", name).First(&ut).Error
@@ -554,6 +626,9 @@ func (s *MetadataService) UpdateFields(id uint, req UpdateMetadataRequest) (*Met
 	}
 	var touched []string
 
+	if req.ContentType != nil && strings.TrimSpace(*req.ContentType) != "" {
+		row.ContentType = strings.ToLower(strings.TrimSpace(*req.ContentType))
+	}
 	if req.Title != nil {
 		row.Title = strings.TrimSpace(*req.Title)
 		row.FieldSources[aggregate.FieldTitle] = "manual"

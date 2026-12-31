@@ -6,8 +6,10 @@ import { Events } from "@wailsio/runtime";
 import { LibraryUpdated, MetadataUpdated } from "../../bindings/events";
 import {
   LibraryService,
+  MetadataService,
   type LibraryItem,
   type MediaFileItem,
+  type MetadataItem,
 } from "../../bindings/magpie/internal/app";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
@@ -93,6 +95,8 @@ export default function MediaLibrariesPage() {
 
   const [bindTarget, setBindTarget] = useState<MediaFileItem | null>(null);
   const [bindNumber, setBindNumber] = useState("");
+  const [bindCandidates, setBindCandidates] = useState<MetadataItem[]>([]);
+  const [bindSelectedMetaId, setBindSelectedMetaId] = useState<number>(0);
   const [bindScrapeIfMissing, setBindScrapeIfMissing] = useState(true);
   const [bindSubmitting, setBindSubmitting] = useState(false);
 
@@ -245,10 +249,29 @@ export default function MediaLibrariesPage() {
     }
   };
 
+  const lookupBindCandidates = async (num: string) => {
+    const trimmed = num.trim();
+    if (!trimmed) {
+      setBindCandidates([]);
+      setBindSelectedMetaId(0);
+      return;
+    }
+    try {
+      const safe = (await MetadataService.ListByNumber(trimmed)) ?? [];
+      setBindCandidates(safe);
+      setBindSelectedMetaId(safe.length === 1 ? safe[0].id : 0);
+    } catch {
+      setBindCandidates([]);
+      setBindSelectedMetaId(0);
+    }
+  };
+
   const openBindModal = (file: MediaFileItem) => {
     setBindTarget(file);
-    setBindNumber(file.extractedNumber || "");
+    const initialNum = file.extractedNumber || "";
+    setBindNumber(initialNum);
     setBindScrapeIfMissing(true);
+    void lookupBindCandidates(initialNum);
   };
 
   const handleBind = async () => {
@@ -256,13 +279,21 @@ export default function MediaLibrariesPage() {
       toast.warning("请输入番号");
       return;
     }
+    if (bindCandidates.length > 1 && bindSelectedMetaId <= 0) {
+      toast.warning("该番号存在多个条目，请先选择具体条目");
+      return;
+    }
     setBindSubmitting(true);
     try {
-      await LibraryService.BindMediaFile(
-        bindTarget.id,
-        bindNumber.trim(),
-        bindScrapeIfMissing,
-      );
+      if (bindSelectedMetaId > 0) {
+        await LibraryService.BindMediaFileToMetadata(bindTarget.id, bindSelectedMetaId);
+      } else {
+        await LibraryService.BindMediaFile(
+          bindTarget.id,
+          bindNumber.trim(),
+          bindScrapeIfMissing,
+        );
+      }
       toast.success(`已指认 ${bindNumber.trim()}`);
       setBindTarget(null);
       await loadFiles();
@@ -737,7 +768,10 @@ export default function MediaLibrariesPage() {
           <div className="space-y-4">
             <Input
               value={bindNumber}
-              onChange={(e) => setBindNumber(e.target.value)}
+              onChange={(e) => {
+                setBindNumber(e.target.value);
+                void lookupBindCandidates(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleBind();
               }}
@@ -745,6 +779,37 @@ export default function MediaLibrariesPage() {
               className="font-mono"
               autoFocus
             />
+            {bindCandidates.length > 1 && (
+              <div className="space-y-1.5">
+                <div className="text-xs text-muted-foreground">
+                  同番号存在 {bindCandidates.length} 个条目，请选择目标：
+                </div>
+                <div className="space-y-1.5">
+                  {bindCandidates.map((cand) => {
+                    const active = bindSelectedMetaId === cand.id;
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        onClick={() => setBindSelectedMetaId(cand.id)}
+                        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                          active
+                            ? "border-accent bg-accent/10 text-foreground"
+                            : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground"
+                        }`}
+                      >
+                        <span className="truncate">
+                          <span className="font-mono text-accent">#{cand.id}</span> ·{" "}
+                          {cand.contentType}
+                          {cand.studio ? ` · ${cand.studio}` : ""} ·{" "}
+                          {cand.title || cand.number}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <label className="flex items-center gap-2.5 text-sm cursor-pointer">
               <Checkbox
                 checked={bindScrapeIfMissing}

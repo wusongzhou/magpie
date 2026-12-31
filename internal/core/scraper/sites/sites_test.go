@@ -12,6 +12,7 @@ import (
 type mockHTTPClient struct {
 	responses     map[string]*scraper.HTTPResponse
 	postResponses map[string]*scraper.HTTPResponse
+	jsonResponses map[string]*scraper.HTTPResponse
 }
 
 func (m *mockHTTPClient) Get(_ context.Context, rawURL string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
@@ -24,6 +25,13 @@ func (m *mockHTTPClient) Get(_ context.Context, rawURL string, _ map[string]stri
 func (m *mockHTTPClient) PostForm(_ context.Context, rawURL string, data map[string]string, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
 	key := rawURL + "|sn=" + data["sn"]
 	if resp, ok := m.postResponses[key]; ok {
+		return resp, nil
+	}
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
+func (m *mockHTTPClient) PostJSON(_ context.Context, rawURL string, _ any, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	if resp, ok := m.jsonResponses[rawURL]; ok {
 		return resp, nil
 	}
 	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil

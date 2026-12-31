@@ -9,6 +9,8 @@ import ActorsPage from "./pages/ActorsPage";
 import MediaLibrariesPage from "./pages/MediaLibrariesPage";
 import FeedsPage from "./pages/FeedsPage";
 import TasksPage from "./pages/TasksPage";
+import AssistantPage from "./pages/AssistantPage";
+import LogsPage from "./pages/LogsPage";
 import SettingsPage from "./pages/SettingsPage";
 
 export default function App() {
@@ -43,6 +45,8 @@ export default function App() {
           <Route path="/libraries" element={<MediaLibrariesPage />} />
           <Route path="/feeds" element={<FeedsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/assistant" element={<AssistantPage />} />
+          <Route path="/logs" element={<LogsPage />} />
           <Route path="/settings" element={<SettingsPage appInfo={appInfo} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

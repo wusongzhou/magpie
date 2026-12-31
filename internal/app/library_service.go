@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -399,9 +398,16 @@ func (s *LibraryService) BindMediaFile(fileID uint, number string, scrapeIfMissi
 		return nil, fmt.Errorf("未找到 ID=%d 的本地文件", fileID)
 	}
 
+	var matches []model.Metadata
+	if err := s.db.Where("number = ? COLLATE NOCASE", normalized).Order("id ASC").Find(&matches).Error; err != nil {
+		return nil, err
+	}
+
 	var meta model.Metadata
-	err := s.db.Where("number = ? COLLATE NOCASE", normalized).First(&meta).Error
-	if err == nil {
+	if len(matches) > 1 {
+		return nil, fmt.Errorf("番号 %s 存在 %d 个条目，请在下方选择具体条目进行绑定", normalized, len(matches))
+	} else if len(matches) == 1 {
+		meta = matches[0]
 		mf.MetadataID = &meta.ID
 		mf.Status = "linked"
 		if saveErr := s.db.Model(&mf).Updates(map[string]any{
@@ -410,7 +416,7 @@ func (s *LibraryService) BindMediaFile(fileID uint, number string, scrapeIfMissi
 		}).Error; saveErr != nil {
 			return nil, saveErr
 		}
-	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+	} else {
 		if !scrapeIfMissing {
 			return nil, fmt.Errorf("库中尚无番号 %s 的元数据（可勾选「不存在时立即刮削」）", normalized)
 		}
@@ -434,14 +440,51 @@ func (s *LibraryService) BindMediaFile(fileID uint, number string, scrapeIfMissi
 		}).Error; saveErr != nil {
 			return nil, saveErr
 		}
-		_, _ = s.taskMgr.EnqueueScrape(normalized, nil, false)
-	} else {
-		return nil, err
+		_, _ = s.taskMgr.EnqueueScrapeForMetadata(meta.ID, normalized, nil, false)
 	}
 
 	var lib model.Library
 	_ = s.db.First(&lib, mf.LibraryID).Error
 
+	return &MediaFileItem{
+		ID:              mf.ID,
+		LibraryID:       mf.LibraryID,
+		LibraryName:     lib.Name,
+		MetadataID:      mf.MetadataID,
+		MetadataNumber:  meta.Number,
+		Path:            mf.Path,
+		FileName:        filepath.Base(mf.Path),
+		ExtractedNumber: parsing.ExtractNumberFromText(mf.Path),
+		FileSize:        mf.FileSize,
+		Mosaic:          mf.Mosaic,
+		Definition:      mf.Definition,
+		HasSub:          mf.HasSubName || mf.HasExtSub,
+		Status:          mf.Status,
+		UpdatedAt:       mf.UpdatedAt.Format(time.RFC3339),
+	}, nil
+}
+
+// BindMediaFileToMetadata explicitly binds a local video file to a specific metadata ID
+// (used when multiple metadata entries share the same number).
+func (s *LibraryService) BindMediaFileToMetadata(fileID uint, metadataID uint) (*MediaFileItem, error) {
+	var mf model.MediaFile
+	if err := s.db.First(&mf, fileID).Error; err != nil {
+		return nil, fmt.Errorf("未找到 ID=%d 的本地文件", fileID)
+	}
+	var meta model.Metadata
+	if err := s.db.First(&meta, metadataID).Error; err != nil {
+		return nil, fmt.Errorf("未找到 ID=%d 的元数据条目", metadataID)
+	}
+	mf.MetadataID = &meta.ID
+	mf.Status = "linked"
+	if err := s.db.Model(&mf).Updates(map[string]any{
+		"metadata_id": mf.MetadataID,
+		"status":      mf.Status,
+	}).Error; err != nil {
+		return nil, err
+	}
+	var lib model.Library
+	_ = s.db.First(&lib, mf.LibraryID).Error
 	return &MediaFileItem{
 		ID:              mf.ID,
 		LibraryID:       mf.LibraryID,

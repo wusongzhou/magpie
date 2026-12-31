@@ -8,11 +8,19 @@ import type { Events } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as app$0 from "../../../../../magpie/internal/app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as acp$0 from "../../../../../magpie/internal/core/acp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as applog$0 from "../../../../../magpie/internal/core/applog/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "acp:event": acp$0.Event;
             "library:updated": string;
+            "log:entry": applog$0.Entry;
             "metadata:updated": number;
             "task:updated": app$0.TaskItem;
         }

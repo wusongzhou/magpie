@@ -17,6 +17,14 @@ export function CreateStub($number: string): $CancellablePromise<$models.Metadat
 }
 
 /**
+ * CreateVariant explicitly creates an additional metadata entry for a number that may already exist
+ * (for handling studio collisions or censored vs uncensored editions of the same number).
+ */
+export function CreateVariant($number: string, contentType: string, studio: string): $CancellablePromise<$models.MetadataItem | null> {
+    return $Call.ByID(4004557423, $number, contentType, studio);
+}
+
+/**
  * Delete removes a metadata entry and nullifies linked media_files (preserving disk indexes).
  */
 export function Delete(id: number): $CancellablePromise<void> {
@@ -29,6 +37,13 @@ export function GetByID(id: number): $CancellablePromise<$models.MetadataDetail 
 
 export function List(req: $models.MetadataListRequest): $CancellablePromise<$models.MetadataListResponse> {
     return $Call.ByID(66596854, req);
+}
+
+/**
+ * ListByNumber returns all metadata entries sharing the same case-insensitive number.
+ */
+export function ListByNumber($number: string): $CancellablePromise<$models.MetadataItem[] | null> {
+    return $Call.ByID(1795786014, $number);
 }
 
 export function ListUserTags(): $CancellablePromise<$models.UserTagStat[] | null> {

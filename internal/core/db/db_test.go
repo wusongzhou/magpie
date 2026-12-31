@@ -52,10 +52,13 @@ func TestOpenAutoMigrateAndConstraints(t *testing.T) {
 		t.Fatalf("unexpected raw snapshot: %+v", got.Raw)
 	}
 
-	// 2. Case-insensitive uniqueness on metadata.number.
-	dup := model.Metadata{Number: "ssis-001", Title: "Duplicate"}
-	if err := gormDB.Create(&dup).Error; err == nil {
-		t.Fatalf("expected case-insensitive duplicate number to fail, but succeeded")
+	// 2. Multiple metadata entries may share the same number (e.g. different studios / censored vs uncensored).
+	dup := model.Metadata{Number: "ssis-001", ContentType: "uncensored", Studio: "Other Studio", Title: "Variant"}
+	if err := gormDB.Create(&dup).Error; err != nil {
+		t.Fatalf("expected same-number variant to succeed, got: %v", err)
+	}
+	if dup.ID == meta.ID {
+		t.Fatalf("expected distinct IDs for same-number variants")
 	}
 
 	// 3. Decoupled MediaFile (MetadataID == nil allowed).

@@ -47,6 +47,7 @@ export default function LibraryPage() {
   const [numbersInput, setNumbersInput] = useState("");
   const [scrapeNow, setScrapeNow] = useState(true);
   const [selectedSites, setSelectedSites] = useState<string[]>([]);
+  const [showSitePicker, setShowSitePicker] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MetadataItem | null>(null);
 
@@ -287,6 +288,9 @@ export default function LibraryPage() {
             <option value="uncensored">无码</option>
             <option value="fc2">FC2</option>
             <option value="amateur">素人</option>
+            <option value="chinese">国产</option>
+            <option value="western">欧美</option>
+            <option value="hentai">里番</option>
           </NativeSelect>
           <NativeSelect
             value={sortBy}
@@ -381,6 +385,7 @@ export default function LibraryPage() {
                       title="刮削"
                       onClick={() =>
                         void ScrapeService.ScrapeNumber({
+                          metadataId: item.id,
                           number: item.number,
                           sites: [],
                           forceRefetch: false,
@@ -410,11 +415,11 @@ export default function LibraryPage() {
                     <span className="font-mono text-xs font-medium text-accent">
                       {item.number}
                     </span>
-                    {year && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {year}
-                      </span>
-                    )}
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {item.contentType && item.contentType !== "censored"
+                        ? `${item.contentType}${year ? ` · ${year}` : ""}`
+                        : year}
+                    </span>
                   </div>
                   <h2 className="line-clamp-2 text-[13px] font-normal leading-snug text-foreground">
                     {item.title && item.title !== item.number ? item.title : "—"}
@@ -484,25 +489,39 @@ export default function LibraryPage() {
             </label>
 
             {scrapeNow && sites.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {sites.map((s) => {
-                  const active = selectedSites.includes(s.name);
-                  return (
-                    <button
-                      key={s.name}
-                      type="button"
-                      onClick={() => toggleSite(s.name)}
-                      className={cn(
-                        "rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
-                        active
-                          ? "border-accent bg-accent/12 text-accent"
-                          : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
-                      )}
-                    >
-                      {s.displayName}
-                    </button>
-                  );
-                })}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSitePicker((v) => !v)}
+                  className="text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                >
+                  {selectedSites.length > 0
+                    ? `已指定 ${selectedSites.length} 个站点`
+                    : "指定站点（默认按番号自动路由）"}
+                  {showSitePicker || selectedSites.length > 0 ? " ▾" : " ▸"}
+                </button>
+                {(showSitePicker || selectedSites.length > 0) && (
+                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                    {sites.map((s) => {
+                      const active = selectedSites.includes(s.name);
+                      return (
+                        <button
+                          key={s.name}
+                          type="button"
+                          onClick={() => toggleSite(s.name)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-1 text-xs transition-colors cursor-pointer",
+                            active
+                              ? "border-accent bg-accent/12 text-accent"
+                              : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                          )}
+                        >
+                          {s.displayName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>

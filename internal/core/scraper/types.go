@@ -8,9 +8,32 @@ import (
 )
 
 const (
-	SiteJavDB  = "javdb"
-	SiteJavBus = "javbus"
-	SiteJav321 = "jav321"
+	SiteJavDB        = "javdb"
+	SiteJavBus       = "javbus"
+	SiteJav321       = "jav321"
+	SiteDMM          = "dmm"
+	SiteMGStage      = "mgstage"
+	SiteJavLibrary   = "javlibrary"
+	SiteAVSOX        = "avsox"
+	SiteOnePondo     = "1pondo"
+	SiteTenMusume    = "10musume"
+	SitePacoPacoMama = "pacopacomama"
+	SiteMuramura     = "muramura"
+	SiteCaribbeanCom = "caribbeancom"
+	SiteHeyzo        = "heyzo"
+	SiteH4610        = "h4610"
+	SiteC0930        = "c0930"
+	SiteH0930        = "h0930"
+	SiteFC2          = "fc2"
+	SiteFC2PPVDB     = "fc2ppvdb"
+	SiteAirav        = "airav"
+	SiteIqqtv        = "iqqtv"
+	SiteFreeJavBT    = "freejavbt"
+	SiteThePornDB    = "theporndb"
+	SiteGetchu       = "getchu"
+	SiteKin8         = "kin8"
+	SiteFC2Club      = "fc2club"
+	SiteXCity        = "xcity"
 )
 
 var (
@@ -52,6 +75,8 @@ type FetchOptions struct {
 	TimeoutSeconds int
 	BaseURL        string
 	Cookie         string
+	APIToken       string
+	ContentType    string
 }
 
 type HTTPResponse struct {
@@ -65,6 +90,7 @@ type HTTPResponse struct {
 type HTTPClient interface {
 	Get(ctx context.Context, rawURL string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error)
 	PostForm(ctx context.Context, rawURL string, data map[string]string, headers map[string]string, cookies map[string]string) (*HTTPResponse, error)
+	PostJSON(ctx context.Context, rawURL string, payload any, headers map[string]string, cookies map[string]string) (*HTTPResponse, error)
 }
 
 // Site defines a metadata scraping source.

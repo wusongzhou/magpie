@@ -7,6 +7,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as applog$0 from "../core/applog/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as config$0 from "../core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -20,12 +23,20 @@ export function CleanupUnusedResources(): $CancellablePromise<resource$0.Cleanup
     return $Call.ByID(3525583429);
 }
 
+export function ClearLogs(): $CancellablePromise<void> {
+    return $Call.ByID(3706650732);
+}
+
 export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
     return $Call.ByID(2209036729);
 }
 
 export function GetDashboardStats(): $CancellablePromise<$models.DashboardStats> {
     return $Call.ByID(1524674177);
+}
+
+export function ListLogs(level: string, $module: string, keyword: string, limit: number): $CancellablePromise<applog$0.Entry[] | null> {
+    return $Call.ByID(2192776945, level, $module, keyword, limit);
 }
 
 export function TestMediaServer(cfg: config$0.MediaServerConfig): $CancellablePromise<string> {

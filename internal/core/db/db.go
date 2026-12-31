@@ -56,12 +56,17 @@ func Open(dbPath string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}
 
-	// Enforce case-insensitive uniqueness on metadata.number.
+	// Drop legacy unique index so multiple entries can share the same number
+	// (e.g. different studios or censored vs uncensored collisions).
+	if err := gormDB.Exec(`DROP INDEX IF EXISTS idx_metadata_number_nocase`).Error; err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("drop legacy metadata number unique index: %w", err)
+	}
 	if err := gormDB.Exec(
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_metadata_number_nocase ON metadata (number COLLATE NOCASE)`,
+		`CREATE INDEX IF NOT EXISTS idx_metadata_number_lookup ON metadata (number COLLATE NOCASE)`,
 	).Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("create metadata number nocase index: %w", err)
+		return nil, fmt.Errorf("create metadata number lookup index: %w", err)
 	}
 
 	return gormDB, nil

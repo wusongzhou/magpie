@@ -132,26 +132,31 @@ func (s *Scanner) RegisterOrUpdateFile(lib model.Library, filePath string, fileS
 		}
 	}
 
-	// Auto-link to existing Metadata by case-insensitive number.
+	// Auto-link to existing Metadata by case-insensitive number with collision disambiguation.
 	if existing.MetadataID == nil && fi.Number != "" {
-		var meta model.Metadata
-		if err := s.db.Where("number = ? COLLATE NOCASE", fi.Number).First(&meta).Error; err == nil {
-			existing.MetadataID = &meta.ID
-			existing.Status = "linked"
-			if err := s.db.Model(&existing).Updates(map[string]any{
-				"metadata_id": existing.MetadataID,
-				"status":      existing.Status,
-			}).Error; err != nil {
-				return added, false, false, &existing, err
+		var candidates []model.Metadata
+		if err := s.db.Where("number = ? COLLATE NOCASE", fi.Number).Find(&candidates).Error; err == nil {
+			if len(candidates) == 0 {
+				if lib.Automation == "scrape" && s.enqueueScrape != nil {
+					if _, qErr := s.enqueueScrape(fi.Number, nil, false); qErr == nil {
+						queuedScrape = true
+					}
+				}
+			} else if picked := pickUniqueMetadataForFile(candidates, absPath, fi.Mosaic); picked != nil {
+				existing.MetadataID = &picked.ID
+				existing.Status = "linked"
+				if err := s.db.Model(&existing).Updates(map[string]any{
+					"metadata_id": existing.MetadataID,
+					"status":      existing.Status,
+				}).Error; err != nil {
+					return added, false, false, &existing, err
+				}
+				linked = true
+				if lib.AutoOrganize && s.enqueueOrganize != nil {
+					_, _ = s.enqueueOrganize([]uint{existing.ID})
+				}
 			}
-			linked = true
-			if lib.AutoOrganize && s.enqueueOrganize != nil {
-				_, _ = s.enqueueOrganize([]uint{existing.ID})
-			}
-		} else if errors.Is(err, gorm.ErrRecordNotFound) && lib.Automation == "scrape" && s.enqueueScrape != nil {
-			if _, qErr := s.enqueueScrape(fi.Number, nil, false); qErr == nil {
-				queuedScrape = true
-			}
+			// If multiple candidates remain ambiguous, leave unlinked for manual selection.
 		}
 	}
 
@@ -288,12 +293,21 @@ func (s *Scanner) AutoLinkByMetadata(meta *model.Metadata) (int, []uint, error) 
 		autoOrgLibs[l.ID] = l.AutoOrganize
 	}
 
+	var sameNumber []model.Metadata
+	_ = s.db.Where("number = ? COLLATE NOCASE", meta.Number).Find(&sameNumber).Error
+
 	linkedCount := 0
 	var toOrganize []uint
 	for _, mf := range unlinked {
 		extracted := parsing.ExtractNumberFromText(mf.Path)
 		if extracted == "" || parsing.FoldNumber(extracted) != targetFold {
 			continue
+		}
+		if len(sameNumber) > 1 {
+			picked := pickUniqueMetadataForFile(sameNumber, mf.Path, mf.Mosaic)
+			if picked == nil || picked.ID != meta.ID {
+				continue
+			}
 		}
 		if err := s.db.Model(&model.MediaFile{}).Where("id = ?", mf.ID).Updates(map[string]any{
 			"metadata_id": meta.ID,
@@ -311,4 +325,50 @@ func (s *Scanner) AutoLinkByMetadata(meta *model.Metadata) (int, []uint, error) 
 		s.emit("library:updated", meta.Number)
 	}
 	return linkedCount, toOrganize, nil
+}
+
+// pickUniqueMetadataForFile disambiguates multiple Metadata rows sharing the same number
+// using file mosaic markers (uncensored/censored) and studio name presence in the file path.
+// Returns nil if candidates remain ambiguous so we never auto-link a file to the wrong movie.
+func pickUniqueMetadataForFile(candidates []model.Metadata, filePath string, mosaic string) *model.Metadata {
+	if len(candidates) == 0 {
+		return nil
+	}
+	if len(candidates) == 1 {
+		c := candidates[0]
+		return &c
+	}
+
+	pool := candidates
+	// 1. Disambiguate by studio name appearing in file path (case-insensitive).
+	lowerPath := strings.ToLower(filePath)
+	var byStudio []model.Metadata
+	for _, c := range pool {
+		st := strings.TrimSpace(c.Studio)
+		if st != "" && strings.Contains(lowerPath, strings.ToLower(st)) {
+			byStudio = append(byStudio, c)
+		}
+	}
+	if len(byStudio) == 1 {
+		return &byStudio[0]
+	}
+	if len(byStudio) > 1 {
+		pool = byStudio
+	}
+
+	// 2. Disambiguate by mosaic tag vs contentType.
+	m := strings.ToLower(strings.TrimSpace(mosaic))
+	if m == "uncensored" || m == "censored" {
+		var byType []model.Metadata
+		for _, c := range pool {
+			if strings.EqualFold(c.ContentType, m) {
+				byType = append(byType, c)
+			}
+		}
+		if len(byType) == 1 {
+			return &byType[0]
+		}
+	}
+
+	return nil
 }

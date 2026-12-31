@@ -11,10 +11,16 @@ var (
 	reBracketTag    = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|【[^】]*】`)
 	reFC2           = regexp.MustCompile(`(?i)\bFC2[-_\s]*(?:PPV[-_\s]*)?(\d{5,8})\b`)
 	reHeyzo         = regexp.MustCompile(`(?i)\bHEYZO[-_\s]*(\d{4})\b`)
-	reDateCode      = regexp.MustCompile(`\b(\d{6})([_-])(\d{2,3})\b`)
+	reKin8          = regexp.MustCompile(`(?i)\bKIN8(?:TENGOKU)?[-_\s]*(\d{1,4})\b`)
+	reH4610         = regexp.MustCompile(`(?i)\b(H4610|C0930|H0930)[-_\s]*([A-Za-z0-9]+)\b`)
+	reDateCode      = regexp.MustCompile(`\b(\d{6})([_-])(\d{2,4})\b`)
+	reWesternCode   = regexp.MustCompile(`(?i)^([A-Za-z][A-Za-z0-9]{1,24})\.(\d{2}|\d{4})\.(\d{2})\.(\d{2})$`)
 	reAmateur       = regexp.MustCompile(`(?i)^(\d{3}[A-Z]{2,5})-?(\d{3,4})$`)
+	reAmateurPrefix = regexp.MustCompile(`(?i)^(SIRO|MIUM|LUXU|GANA|ARA|MAAN|NTK|OREC|OREB|JAC|SCO|HOI|GACHIP|200GANA|259LUXU|300MIUM|300MAAN|300NTK|390JAC)-?\d+`)
+	reChinesePrefix = regexp.MustCompile(`(?i)^(MD|MDX|MKY|MCY|TMW|TM|91CM|91KCM|XK|XKTC|PMC|PM|MSD|MTVQ|JDSY|JD|CUS|RS|RAS|SZL|PH)-\d+`)
+	reHentaiPrefix  = regexp.MustCompile(`(?i)^(GETCHU|DLID)-?\d+`)
 	reStandardCode  = regexp.MustCompile(`(?i)\b(\d{0,3}[A-Z]{2,6})[-_\s]?(\d{3,5})\b`)
-	reUncensoredKw  = regexp.MustCompile(`(?i)^(HEYZO|CARIB|1PON|1PONDO|PACO|PACOPACOMAMA|TOKYO[-_]?HOT|10MUSUME|MURAMURA)`)
+	reUncensoredKw  = regexp.MustCompile(`(?i)^(HEYZO|CARIB|1PON|1PONDO|PACO|PACOPACOMAMA|TOKYO[-_]?HOT|10MUSUME|MURAMURA|H4610|C0930|H0930|KIN8|KIN8TENGOKU)`)
 )
 
 // FoldNumber normalizes case, hyphens, and spaces for number comparison.
@@ -75,7 +81,7 @@ func SelectNumberIndex(candidates []string, query string) int {
 	return -1
 }
 
-// GuessContentType classifies a canonical number into fc2, uncensored, amateur, or censored.
+// GuessContentType classifies a canonical number into fc2, uncensored, amateur, chinese, western, hentai, or censored.
 func GuessContentType(number string) string {
 	trimmed := strings.TrimSpace(number)
 	upper := strings.ToUpper(trimmed)
@@ -83,10 +89,19 @@ func GuessContentType(number string) string {
 	if strings.HasPrefix(upper, "FC2") {
 		return "fc2"
 	}
+	if reHentaiPrefix.MatchString(upper) {
+		return "hentai"
+	}
+	if reWesternCode.MatchString(trimmed) {
+		return "western"
+	}
 	if reUncensoredKw.MatchString(upper) || reDateCode.MatchString(trimmed) {
 		return "uncensored"
 	}
-	if reAmateur.MatchString(upper) {
+	if reChinesePrefix.MatchString(upper) {
+		return "chinese"
+	}
+	if reAmateur.MatchString(upper) || reAmateurPrefix.MatchString(upper) {
 		return "amateur"
 	}
 	return "censored"
@@ -115,6 +130,21 @@ func ExtractNumberFromText(input string) string {
 	}
 	if m := reHeyzo.FindStringSubmatch(cleaned); len(m) == 2 {
 		return "HEYZO-" + m[1]
+	}
+	if m := reKin8.FindStringSubmatch(cleaned); len(m) == 2 {
+		digits := strings.TrimLeft(m[1], "0")
+		if digits != "" {
+			for len(digits) < 4 {
+				digits = "0" + digits
+			}
+			return "KIN8-" + digits
+		}
+	}
+	if m := reH4610.FindStringSubmatch(cleaned); len(m) == 3 {
+		return strings.ToUpper(m[1]) + "-" + strings.ToLower(m[2])
+	}
+	if reWesternCode.MatchString(cleaned) {
+		return cleaned
 	}
 	if m := reDateCode.FindStringSubmatch(cleaned); len(m) == 4 {
 		return m[1] + m[2] + m[3]

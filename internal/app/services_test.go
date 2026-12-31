@@ -48,8 +48,25 @@ func TestServicesEndToEnd(t *testing.T) {
 	libSvc := NewLibraryService(gormDB, taskMgr, nil, org)
 	scrapeSvc := NewScrapeService(gormDB, reg, taskMgr, metaSvc, settingsSvc.GetConfig)
 
-	if len(scrapeSvc.ListSites()) != 3 {
-		t.Fatalf("expected 3 built-in sites, got %d", len(scrapeSvc.ListSites()))
+	if len(scrapeSvc.ListSites()) != 26 {
+		t.Fatalf("expected 26 built-in sites, got %d", len(scrapeSvc.ListSites()))
+	}
+
+	tpdbCheck, err := scrapeSvc.TestSite("theporndb")
+	if err != nil {
+		t.Fatalf("TestSite(theporndb) returned unexpected error: %v", err)
+	}
+	if tpdbCheck.OK || tpdbCheck.Message != "未配置 API Token" {
+		t.Fatalf("expected unconfigured token result for theporndb, got %+v", tpdbCheck)
+	}
+
+	batchChecks, err := scrapeSvc.TestSites(SiteCheckRequest{
+		Sites:        []string{"theporndb"},
+		UseOverrides: true,
+		SiteTokens:   map[string]string{},
+	})
+	if err != nil || len(batchChecks) != 1 || batchChecks[0].OK {
+		t.Fatalf("unexpected TestSites result: len=%d err=%v res=%+v", len(batchChecks), err, batchChecks)
 	}
 
 	info := sysSvc.GetAppInfo()
@@ -183,5 +200,22 @@ func TestServicesEndToEnd(t *testing.T) {
 	updated, err := settingsSvc.UpdateConfig(nextCfg)
 	if err != nil || updated.App.Theme != "dark" || !updated.Watermark.Enabled || updated.Watermark.Position != "bottom-right" {
 		t.Fatalf("SettingsService.UpdateConfig failed: err=%v cfg=%+v", err, updated)
+	}
+
+	// Same number multi-entry variants (different studios / censored vs uncensored).
+	v1, err := metaSvc.CreateVariant("010124_001", "uncensored", "一本道")
+	if err != nil {
+		t.Fatalf("CreateVariant v1 failed: %v", err)
+	}
+	v2, err := metaSvc.CreateVariant("010124_001", "uncensored", "パコパコママ")
+	if err != nil {
+		t.Fatalf("CreateVariant v2 failed: %v", err)
+	}
+	if v1.ID == v2.ID {
+		t.Fatalf("expected distinct IDs for same-number variants")
+	}
+	sameList, err := metaSvc.ListByNumber("010124_001")
+	if err != nil || len(sameList) != 2 {
+		t.Fatalf("ListByNumber expected 2 variants, got len=%d err=%v", len(sameList), err)
 	}
 }

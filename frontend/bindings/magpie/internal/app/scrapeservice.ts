@@ -27,3 +27,17 @@ export function ScrapeBatch(numbers: string[] | null, sites: string[] | null, fo
 export function ScrapeNumber(req: $models.ScrapeRequest): $CancellablePromise<$models.TaskItem | null> {
     return $Call.ByID(3917478038, req);
 }
+
+/**
+ * TestSite probes a single site using current saved config.
+ */
+export function TestSite(siteName: string): $CancellablePromise<$models.SiteCheckResult> {
+    return $Call.ByID(3805853364, siteName);
+}
+
+/**
+ * TestSites probes multiple (or all) scraping sites concurrently, optionally using unsaved form overrides.
+ */
+export function TestSites(req: $models.SiteCheckRequest): $CancellablePromise<$models.SiteCheckResult[] | null> {
+    return $Call.ByID(3794254661, req);
+}

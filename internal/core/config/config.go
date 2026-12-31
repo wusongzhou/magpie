@@ -24,8 +24,10 @@ type NetworkConfig struct {
 
 type ScrapingConfig struct {
 	SiteOrder         []string            `toml:"site_order" json:"siteOrder"`
+	ContentRoutes     map[string][]string `toml:"content_routes" json:"contentRoutes"`
 	FieldPriority     map[string][]string `toml:"field_priority" json:"fieldPriority"`
 	SiteCookies       map[string]string   `toml:"site_cookies" json:"siteCookies"`
+	SiteTokens        map[string]string   `toml:"site_tokens" json:"siteTokens"`
 	SiteMirrors       map[string]string   `toml:"site_mirrors" json:"siteMirrors"`
 	DownloadResources []string            `toml:"download_resources" json:"downloadResources"`
 }
@@ -43,12 +45,32 @@ type MediaServerConfig struct {
 	NotifyOnOrganize bool   `toml:"notify_on_organize" json:"notifyOnOrganize"`
 }
 
+type ACPConfig struct {
+	Preset  string            `toml:"preset" json:"preset"`
+	Command string            `toml:"command" json:"command"`
+	Args    []string          `toml:"args" json:"args"`
+	Env     map[string]string `toml:"env" json:"env"`
+}
+
 type Config struct {
 	App         AppConfig         `toml:"app" json:"app"`
 	Network     NetworkConfig     `toml:"network" json:"network"`
 	Scraping    ScrapingConfig    `toml:"scraping" json:"scraping"`
 	Watermark   WatermarkConfig   `toml:"watermark" json:"watermark"`
 	MediaServer MediaServerConfig `toml:"media_server" json:"mediaServer"`
+	ACP         ACPConfig         `toml:"acp" json:"acp"`
+}
+
+func DefaultContentRoutes() map[string][]string {
+	return map[string][]string{
+		"censored":   {"dmm", "javdb", "javbus", "jav321", "javlibrary", "airav", "iqqtv", "freejavbt", "xcity"},
+		"uncensored": {"javdb", "javbus", "avsox", "1pondo", "caribbeancom", "10musume", "pacopacomama", "muramura", "heyzo", "h4610", "c0930", "h0930", "kin8", "freejavbt"},
+		"fc2":        {"javdb", "fc2ppvdb", "fc2", "fc2club", "airav", "freejavbt"},
+		"amateur":    {"mgstage", "dmm", "javdb", "javbus", "jav321"},
+		"chinese":    {"iqqtv", "javdb", "airav", "freejavbt"},
+		"western":    {"theporndb", "javdb", "freejavbt"},
+		"hentai":     {"getchu", "dmm", "javdb"},
+	}
 }
 
 func DefaultConfig() Config {
@@ -62,9 +84,11 @@ func DefaultConfig() Config {
 			TimeoutSeconds: 30,
 		},
 		Scraping: ScrapingConfig{
-			SiteOrder:         []string{"javdb", "javbus", "jav321"},
+			SiteOrder:         []string{"dmm", "javdb", "javbus", "jav321"},
+			ContentRoutes:     DefaultContentRoutes(),
 			FieldPriority:     map[string][]string{},
 			SiteCookies:       map[string]string{},
+			SiteTokens:        map[string]string{},
 			SiteMirrors:       map[string]string{},
 			DownloadResources: []string{"poster", "thumb"},
 		},
@@ -79,6 +103,12 @@ func DefaultConfig() Config {
 			APIKey:           "",
 			NotifyOnOrganize: false,
 		},
+		ACP: ACPConfig{
+			Preset:  "codebuddy",
+			Command: "codebuddy",
+			Args:    []string{"--acp"},
+			Env:     map[string]string{},
+		},
 	}
 }
 
@@ -90,13 +120,25 @@ func normalize(cfg *Config) {
 		cfg.Network.TimeoutSeconds = 30
 	}
 	if cfg.Scraping.SiteOrder == nil {
-		cfg.Scraping.SiteOrder = []string{"javdb", "javbus", "jav321"}
+		cfg.Scraping.SiteOrder = []string{"dmm", "javdb", "javbus", "jav321"}
+	}
+	if cfg.Scraping.ContentRoutes == nil {
+		cfg.Scraping.ContentRoutes = DefaultContentRoutes()
+	} else {
+		for k, v := range DefaultContentRoutes() {
+			if _, exists := cfg.Scraping.ContentRoutes[k]; !exists {
+				cfg.Scraping.ContentRoutes[k] = v
+			}
+		}
 	}
 	if cfg.Scraping.FieldPriority == nil {
 		cfg.Scraping.FieldPriority = map[string][]string{}
 	}
 	if cfg.Scraping.SiteCookies == nil {
 		cfg.Scraping.SiteCookies = map[string]string{}
+	}
+	if cfg.Scraping.SiteTokens == nil {
+		cfg.Scraping.SiteTokens = map[string]string{}
 	}
 	if cfg.Scraping.SiteMirrors == nil {
 		cfg.Scraping.SiteMirrors = map[string]string{}
@@ -111,6 +153,28 @@ func normalize(cfg *Config) {
 	}
 	if cfg.Watermark.Scale < 0.03 || cfg.Watermark.Scale > 0.25 {
 		cfg.Watermark.Scale = 0.08
+	}
+	if cfg.ACP.Preset == "" {
+		cfg.ACP.Preset = "codebuddy"
+	}
+	if cfg.ACP.Command == "" {
+		switch cfg.ACP.Preset {
+		case "codex":
+			cfg.ACP.Command = "npx"
+			cfg.ACP.Args = []string{"-y", "@zed-industries/codex-acp"}
+		case "gemini":
+			cfg.ACP.Command = "gemini"
+			cfg.ACP.Args = []string{"--acp"}
+		case "codebuddy":
+			cfg.ACP.Command = "codebuddy"
+			cfg.ACP.Args = []string{"--acp"}
+		}
+	}
+	if cfg.ACP.Args == nil {
+		cfg.ACP.Args = []string{}
+	}
+	if cfg.ACP.Env == nil {
+		cfg.ACP.Env = map[string]string{}
 	}
 }
 

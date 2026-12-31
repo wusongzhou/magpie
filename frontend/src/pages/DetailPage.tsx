@@ -9,6 +9,7 @@ import {
   MetadataService,
   ScrapeService,
   type MetadataDetail,
+  type MetadataItem,
   type RawSourceSnapshot,
   type UpdateMetadataRequest,
 } from "../../bindings/magpie/internal/app";
@@ -21,7 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input, Textarea } from "../components/ui/input";
+import { Input, NativeSelect, Textarea } from "../components/ui/input";
 import {
   Table,
   TableBody,
@@ -67,6 +68,7 @@ interface EditFormState {
 
 function emptyUpdateReq(): UpdateMetadataRequest {
   return {
+    contentType: null,
     title: null,
     originalTitle: null,
     releaseDate: null,
@@ -87,6 +89,11 @@ export default function DetailPage() {
   const navigate = useNavigate();
 
   const [detail, setDetail] = useState<MetadataDetail | null>(null);
+  const [siblings, setSiblings] = useState<MetadataItem[]>([]);
+  const [variantOpen, setVariantOpen] = useState(false);
+  const [variantType, setVariantType] = useState("uncensored");
+  const [variantStudio, setVariantStudio] = useState("");
+  const [creatingVariant, setCreatingVariant] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -132,6 +139,8 @@ export default function DetailPage() {
       if (res) {
         setDetail(res);
         syncForm(res);
+        const sameNum = await MetadataService.ListByNumber(res.item.number);
+        setSiblings(sameNum ?? []);
       }
     } catch (err) {
       toast.error(`加载失败: ${String(err)}`);
@@ -265,6 +274,7 @@ export default function DetailPage() {
     if (!detail) return;
     try {
       await ScrapeService.ScrapeNumber({
+        metadataId: detail.item.id,
         number: detail.item.number,
         sites: [],
         forceRefetch,
@@ -272,6 +282,28 @@ export default function DetailPage() {
       toast.success(forceRefetch ? "已提交强制重抓" : "已提交刮削任务");
     } catch (err) {
       toast.error(`提交失败: ${String(err)}`);
+    }
+  };
+
+  const handleCreateVariant = async () => {
+    if (!detail) return;
+    setCreatingVariant(true);
+    try {
+      const created = await MetadataService.CreateVariant(
+        detail.item.number,
+        variantType,
+        variantStudio.trim(),
+      );
+      if (created) {
+        toast.success(`已新建同号条目 #${created.id}`);
+        setVariantOpen(false);
+        setVariantStudio("");
+        navigate(`/metadata/${created.id}`);
+      }
+    } catch (err) {
+      toast.error(`创建失败: ${String(err)}`);
+    } finally {
+      setCreatingVariant(false);
     }
   };
 
@@ -488,6 +520,31 @@ export default function DetailPage() {
             <h1 className="font-serif text-3xl font-normal tracking-tight text-foreground">
               {item.title || item.number}
             </h1>
+            {siblings.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <span className="text-xs text-muted-foreground">同番号版本</span>
+                {siblings.map((sib) => {
+                  const active = sib.id === item.id;
+                  return (
+                    <button
+                      key={sib.id}
+                      type="button"
+                      onClick={() => !active && navigate(`/metadata/${sib.id}`)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer",
+                        active
+                          ? "border-accent bg-accent/12 text-accent"
+                          : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
+                      )}
+                    >
+                      <span>#{sib.id}</span>
+                      <span>{sib.contentType}</span>
+                      {sib.studio && <span className="font-sans">· {sib.studio}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -517,6 +574,17 @@ export default function DetailPage() {
               disabled={sources.length === 0}
             >
               重聚合
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setVariantType(item.contentType === "censored" ? "uncensored" : "censored");
+                setVariantStudio("");
+                setVariantOpen(true);
+              }}
+            >
+              新建同号
             </Button>
             <Button variant="ghost" size="sm" onClick={() => void setAllLocks(true)}>
               全锁
@@ -779,6 +847,51 @@ export default function DetailPage() {
               className="mx-auto max-h-[84vh] rounded-lg object-contain"
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Same-Number Variant Dialog */}
+      <Dialog open={variantOpen} onOpenChange={setVariantOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>新建 {item.number} 同号条目</DialogTitle>
+            <DialogDescription>
+              用于区分不同片商或有码/无码撞号版本。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs text-muted-foreground">内容类型</label>
+              <NativeSelect
+                value={variantType}
+                onChange={(e) => setVariantType(e.target.value)}
+              >
+                <option value="censored">有码 (censored)</option>
+                <option value="uncensored">无码 (uncensored)</option>
+                <option value="fc2">FC2 (fc2)</option>
+                <option value="amateur">素人 (amateur)</option>
+                <option value="chinese">国产 (chinese)</option>
+                <option value="western">欧美 (western)</option>
+                <option value="hentai">里番 (hentai)</option>
+              </NativeSelect>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs text-muted-foreground">片商（可选）</label>
+              <Input
+                value={variantStudio}
+                onChange={(e) => setVariantStudio(e.target.value)}
+                placeholder="例如 一本道 / パコパコママ"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVariantOpen(false)}>
+              取消
+            </Button>
+            <Button onClick={() => void handleCreateVariant()} disabled={creatingVariant}>
+              {creatingVariant ? "创建中..." : "创建"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

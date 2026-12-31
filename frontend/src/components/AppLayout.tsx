@@ -12,6 +12,8 @@ const navItems = [
   { key: "/libraries", label: "媒体库" },
   { key: "/feeds", label: "订阅" },
   { key: "/tasks", label: "任务" },
+  { key: "/assistant", label: "助理" },
+  { key: "/logs", label: "日志" },
   { key: "/settings", label: "设置" },
 ];
 

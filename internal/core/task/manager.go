@@ -12,6 +12,7 @@ import (
 
 	"magpie/internal/core/actor"
 	"magpie/internal/core/aggregate"
+	"magpie/internal/core/applog"
 	"magpie/internal/core/config"
 	"magpie/internal/core/library"
 	"magpie/internal/core/mediaserver"
@@ -132,6 +133,10 @@ func (m *Manager) push(taskID uint) {
 }
 
 func (m *Manager) EnqueueScrape(number string, sites []string, forceRefetch bool) (*model.Task, error) {
+	return m.EnqueueScrapeForMetadata(0, number, sites, forceRefetch)
+}
+
+func (m *Manager) EnqueueScrapeForMetadata(metadataID uint, number string, sites []string, forceRefetch bool) (*model.Task, error) {
 	normalized := parsing.ExtractNumberFromText(number)
 	if normalized == "" {
 		return nil, fmt.Errorf("番号不能为空")
@@ -141,6 +146,9 @@ func (m *Manager) EnqueueScrape(number string, sites []string, forceRefetch bool
 		"number":       normalized,
 		"sites":        sites,
 		"forceRefetch": forceRefetch,
+	}
+	if metadataID > 0 {
+		payload["metadataId"] = metadataID
 	}
 	t := model.Task{
 		Kind:     KindScrape,
@@ -424,9 +432,56 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 	forceRefetch, _ := t.Payload["forceRefetch"].(bool)
 
 	cfg := m.getConfig()
+	contentType := parsing.GuessContentType(number)
+	targetMetaID := payloadUint(t.Payload, "metadataId")
+
+	var existing model.Metadata
+	hasExisting := false
+	if targetMetaID > 0 {
+		if err := m.db.First(&existing, targetMetaID).Error; err == nil {
+			hasExisting = true
+			if strings.TrimSpace(existing.ContentType) != "" {
+				contentType = existing.ContentType
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			m.updateTask(t, StatusFailed, 100, "查询目标元数据失败", err.Error())
+			return
+		}
+	} else {
+		var matches []model.Metadata
+		if err := m.db.Where("number = ? COLLATE NOCASE", number).Order("updated_at DESC").Find(&matches).Error; err != nil {
+			m.updateTask(t, StatusFailed, 100, "查询现有元数据失败", err.Error())
+			return
+		}
+		if len(matches) == 1 {
+			existing = matches[0]
+			hasExisting = true
+			if strings.TrimSpace(existing.ContentType) != "" {
+				contentType = existing.ContentType
+			}
+		} else if len(matches) > 1 {
+			picked := matches[0]
+			for _, cand := range matches {
+				if strings.EqualFold(cand.ContentType, contentType) {
+					picked = cand
+					break
+				}
+			}
+			existing = picked
+			hasExisting = true
+			if strings.TrimSpace(existing.ContentType) != "" {
+				contentType = existing.ContentType
+			}
+		}
+	}
+
 	order := requestedSites
 	if len(order) == 0 {
-		order = cfg.Scraping.SiteOrder
+		if route, ok := cfg.Scraping.ContentRoutes[contentType]; ok && len(route) > 0 {
+			order = route
+		} else {
+			order = cfg.Scraping.SiteOrder
+		}
 	}
 	targetSites := m.registry.ResolveOrder(order)
 	if len(targetSites) == 0 {
@@ -434,16 +489,8 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		return
 	}
 
-	m.updateTask(t, StatusRunning, 5, fmt.Sprintf("开始刮削 %s (%d 个站点)", number, len(targetSites)), "")
-
-	var existing model.Metadata
-	hasExisting := false
-	if err := m.db.Where("number = ? COLLATE NOCASE", number).First(&existing).Error; err == nil {
-		hasExisting = true
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		m.updateTask(t, StatusFailed, 100, "查询现有元数据失败", err.Error())
-		return
-	}
+	m.updateTask(t, StatusRunning, 5, fmt.Sprintf("开始刮削 %s (%s · %d 个站点)", number, contentType, len(targetSites)), "")
+	applog.Info("scrape", "开始刮削 %s (类型=%s, 站点=%d)", number, contentType, len(targetSites))
 
 	client, err := m.newHTTPClient(cfg.Network.ProxyURL, cfg.Network.TimeoutSeconds)
 	if err != nil {
@@ -490,11 +537,14 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 			TimeoutSeconds: cfg.Network.TimeoutSeconds,
 			BaseURL:        cfg.Scraping.SiteMirrors[siteName],
 			Cookie:         cfg.Scraping.SiteCookies[siteName],
+			APIToken:       cfg.Scraping.SiteTokens[siteName],
+			ContentType:    contentType,
 		}
 
 		rm, fetchErr := site.Fetch(ctx, client, number, opts)
 		if fetchErr != nil {
 			siteErrors = append(siteErrors, fmt.Sprintf("%s: %v", siteName, fetchErr))
+			applog.Warn("scrape", "[%s] %s 跳过: %v", siteName, number, fetchErr)
 			continue
 		}
 		if rm != nil {
@@ -502,6 +552,7 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 			rawBySite[siteName] = rm
 			newFetched[siteName] = rm
 			m.recordSiteReferers(site, rm, cfg, urlReferer)
+			applog.Info("scrape", "[%s] %s 命中: %s", siteName, number, rm.Title)
 		}
 	}
 
@@ -511,14 +562,15 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 			errSummary = "所有站点均未找到该番号"
 		}
 		m.updateTask(t, StatusFailed, 100, fmt.Sprintf("刮削 %s 失败", number), errSummary)
+		applog.Error("scrape", "刮削 %s 失败: %s", number, errSummary)
 		return
 	}
 
 	m.updateTask(t, StatusRunning, 75, fmt.Sprintf("正在聚合 %s 多源元数据...", number), "")
 
-	aggOrder := cfg.Scraping.SiteOrder
+	aggOrder := order
 	if len(aggOrder) == 0 {
-		aggOrder = order
+		aggOrder = cfg.Scraping.SiteOrder
 	}
 	agg := aggregate.Aggregate(number, rawBySite, aggOrder, cfg.Scraping.FieldPriority)
 
@@ -568,6 +620,7 @@ func (m *Manager) runScrape(ctx context.Context, t *model.Task) {
 		msg += fmt.Sprintf("，部分站点跳过: %s", strings.Join(siteErrors, "; "))
 	}
 	m.updateTask(t, StatusSucceeded, 100, msg, "")
+	applog.Info("scrape", "%s", msg)
 	m.emitEvent("metadata:updated", meta.ID)
 }
 

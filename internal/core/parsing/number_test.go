@@ -51,6 +51,12 @@ func TestGuessContentTypeAndExtract(t *testing.T) {
 		{"heyzo_1234.mp4", "HEYZO-1234", "uncensored"},
 		{"010115_001.mp4", "010115_001", "uncensored"},
 		{"300MIUM-123.mp4", "300MIUM-123", "amateur"},
+		{"KIN8-0001.mp4", "KIN8-0001", "uncensored"},
+		{"kin8tengoku_42.mkv", "KIN8-0042", "uncensored"},
+		{"H4610-ki221218.mp4", "H4610-ki221218", "uncensored"},
+		{"MD-0100.mp4", "MD-0100", "chinese"},
+		{"Blacked.26.03.29.mp4", "Blacked.26.03.29", "western"},
+		{"GETCHU-12345.mp4", "GETCHU-12345", "hentai"},
 	}
 	for _, tc := range cases {
 		num := ExtractNumberFromText(tc.input)

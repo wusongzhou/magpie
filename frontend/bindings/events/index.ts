@@ -9,9 +9,19 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "acp:event".
+ */
+export const AcpEvent = "acp:event";
+
+/**
  * Name of the custom event "library:updated".
  */
 export const LibraryUpdated = "library:updated";
+
+/**
+ * Name of the custom event "log:entry".
+ */
+export const LogEntry = "log:entry";
 
 /**
  * Name of the custom event "metadata:updated".

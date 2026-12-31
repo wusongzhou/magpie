@@ -17,6 +17,14 @@ export function BindMediaFile(fileID: number, $number: string, scrapeIfMissing: 
     return $Call.ByID(2026113627, fileID, $number, scrapeIfMissing);
 }
 
+/**
+ * BindMediaFileToMetadata explicitly binds a local video file to a specific metadata ID
+ * (used when multiple metadata entries share the same number).
+ */
+export function BindMediaFileToMetadata(fileID: number, metadataID: number): $CancellablePromise<$models.MediaFileItem | null> {
+    return $Call.ByID(2963942515, fileID, metadataID);
+}
+
 export function Create(req: $models.CreateLibraryRequest): $CancellablePromise<$models.LibraryItem | null> {
     return $Call.ByID(1792804656, req);
 }

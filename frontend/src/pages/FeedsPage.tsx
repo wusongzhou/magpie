@@ -232,6 +232,7 @@ export default function FeedsPage() {
                             type="button"
                             onClick={() =>
                               void ScrapeService.ScrapeNumber({
+                                metadataId: 0,
                                 number: it.number,
                                 sites: [],
                                 forceRefetch: false,

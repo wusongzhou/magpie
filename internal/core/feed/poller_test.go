@@ -27,6 +27,10 @@ func (f *fakeRSSClient) PostForm(_ context.Context, rawURL string, _ map[string]
 	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
 }
 
+func (f *fakeRSSClient) PostJSON(_ context.Context, rawURL string, _ any, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
 const sampleRSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Releases</title>
   <item><guid>1</guid><title>[New] SSIS-001 Sample Release</title><link>https://example.com/1</link></item>

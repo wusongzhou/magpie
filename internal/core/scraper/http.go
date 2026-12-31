@@ -1,7 +1,9 @@
 package scraper
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +13,8 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 	tls_client "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/transform"
 )
 
 const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -163,6 +167,87 @@ func (c *tlsHTTPClient) PostForm(ctx context.Context, rawURL string, data map[st
 		FinalURL:   finalURL,
 		Headers:    stdHeaders,
 	}, nil
+}
+
+func (c *tlsHTTPClient) PostJSON(ctx context.Context, rawURL string, payload any, headers map[string]string, cookies map[string]string) (*HTTPResponse, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal json payload: %w", err)
+	}
+	req, err := fhttp.NewRequestWithContext(ctx, fhttp.MethodPost, rawURL, bytes.NewReader(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("build post json request: %w", err)
+	}
+
+	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+
+	for k, v := range headers {
+		if strings.TrimSpace(v) != "" {
+			req.Header.Set(k, v)
+		}
+	}
+
+	if len(cookies) > 0 {
+		parts := make([]string, 0, len(cookies))
+		for k, v := range cookies {
+			k = strings.TrimSpace(k)
+			if k != "" {
+				parts = append(parts, k+"="+v)
+			}
+		}
+		if len(parts) > 0 {
+			req.Header.Set("Cookie", strings.Join(parts, "; "))
+		}
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http post json %s: %w", rawURL, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read post json response %s: %w", rawURL, err)
+	}
+
+	stdHeaders := make(http.Header, len(resp.Header))
+	for k, vals := range resp.Header {
+		cp := make([]string, len(vals))
+		copy(cp, vals)
+		stdHeaders[k] = cp
+	}
+
+	finalURL := rawURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+
+	return &HTTPResponse{
+		StatusCode: resp.StatusCode,
+		Body:       body,
+		FinalURL:   finalURL,
+		Headers:    stdHeaders,
+	}, nil
+}
+
+// DecodeEUCJP decodes an EUC-JP byte slice into UTF-8, replacing malformed bytes gracefully.
+func DecodeEUCJP(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	out, _, err := transform.Bytes(japanese.EUCJP.NewDecoder(), raw)
+	if err != nil {
+		// Fall back to streaming reader which replaces invalid sequences.
+		decoded, readErr := io.ReadAll(transform.NewReader(bytes.NewReader(raw), japanese.EUCJP.NewDecoder()))
+		if readErr == nil && len(decoded) > 0 {
+			return decoded
+		}
+		return raw
+	}
+	return out
 }
 
 // ParseCookieString parses a browser "k1=v1; k2=v2" cookie header into a map.

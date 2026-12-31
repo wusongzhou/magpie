@@ -32,6 +32,10 @@ func (f *fakeImageClient) PostForm(_ context.Context, rawURL string, _ map[strin
 	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
 }
 
+func (f *fakeImageClient) PostJSON(_ context.Context, rawURL string, _ any, _ map[string]string, _ map[string]string) (*scraper.HTTPResponse, error) {
+	return &scraper.HTTPResponse{StatusCode: http.StatusNotFound, FinalURL: rawURL}, nil
+}
+
 func TestAssetHandlerSecurityAndRouting(t *testing.T) {
 	tmpDir := t.TempDir()
 	store, err := NewStore(tmpDir, nil)

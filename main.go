@@ -16,10 +16,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/icons"
 
 	"magpie/internal/app"
+	"magpie/internal/core/acp"
+	"magpie/internal/core/applog"
 	"magpie/internal/core/config"
 	"magpie/internal/core/db"
 	"magpie/internal/core/feed"
 	"magpie/internal/core/library"
+	"magpie/internal/core/mcpserver"
 	"magpie/internal/core/organize"
 	"magpie/internal/core/resource"
 	"magpie/internal/core/scheduler"
@@ -39,6 +42,8 @@ func init() {
 	application.RegisterEvent[app.TaskItem]("task:updated")
 	application.RegisterEvent[uint]("metadata:updated")
 	application.RegisterEvent[string]("library:updated")
+	application.RegisterEvent[acp.Event]("acp:event")
+	application.RegisterEvent[applog.Entry]("log:entry")
 }
 
 func resolveDataDir() string {
@@ -54,6 +59,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve data dir: %v", err)
 	}
+
+	_ = applog.InitFile(filepath.Join(absDataDir, "magpie.log"))
+	defer applog.CloseFile()
+	applog.Info("system", "Magpie 启动，数据目录: %s", absDataDir)
 
 	cfg, cfgPath, err := config.LoadOrCreate(absDataDir)
 	if err != nil {
@@ -144,6 +153,19 @@ func main() {
 	librarySvc := app.NewLibraryService(gormDB, taskMgr, watcher, organizer)
 	scrapeSvc := app.NewScrapeService(gormDB, registry, taskMgr, metadataSvc, settingsSvc.GetConfig)
 
+	var emitFn func(eventName string, payload any)
+	mcpSrv := mcpserver.NewServer(mcpserver.Backend{
+		DB:            gormDB,
+		EnqueueScrape: taskMgr.EnqueueScrape,
+		EnqueueScan:   taskMgr.EnqueueScan,
+		EmitEvent: func(eventName string, payload any) {
+			if emitFn != nil {
+				emitFn(eventName, payload)
+			}
+		},
+	})
+	acpSvc := app.NewAcpService(settingsSvc.GetConfig, mcpSrv, absDataDir)
+
 	wailsApp := application.New(application.Options{
 		Name:        "Magpie",
 		Description: "Personal Media Metadata Manager",
@@ -157,6 +179,7 @@ func main() {
 			application.NewService(librarySvc),
 			application.NewService(taskSvc),
 			application.NewService(settingsSvc),
+			application.NewService(acpSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: resource.NewAssetHandler(application.AssetFileServerFS(assets), resStore),
@@ -166,7 +189,7 @@ func main() {
 		},
 	})
 
-	emitFn := func(eventName string, payload any) {
+	emitFn = func(eventName string, payload any) {
 		switch eventName {
 		case "task:updated":
 			if t, ok := payload.(model.Task); ok {
@@ -184,6 +207,13 @@ func main() {
 	}
 	taskMgr.SetEmitter(emitFn)
 	scanner.SetCallbacks(taskMgr.EnqueueScrape, taskMgr.EnqueueOrganize, emitFn)
+	app.SetAcpServiceEmitter(acpSvc, func(ev acp.Event) {
+		wailsApp.Event.Emit("acp:event", ev)
+	})
+	applog.SetEmitter(func(entry applog.Entry) {
+		wailsApp.Event.Emit("log:entry", entry)
+	})
+	applog.Info("system", "已就绪：注册 %d 个刮削站点，数据库 %s", len(registry.List()), dbPath)
 
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	taskMgr.Start(workerCtx)
@@ -194,6 +224,7 @@ func main() {
 		log.Printf("start scheduler warning: %v", err)
 	}
 	defer func() {
+		acpSvc.Shutdown()
 		cancelWorkers()
 		sched.Stop()
 		watcher.Stop()
