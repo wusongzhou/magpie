@@ -46,6 +46,8 @@ export default function App() {
         <Toaster
           position="top-right"
           theme="light"
+          offset={{ top: 64 }}
+          mobileOffset={{ top: 64, bottom: 72 }}
           toastOptions={{
             className: "!rounded-lg !border-border !bg-card !text-foreground",
           }}

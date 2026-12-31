@@ -53,9 +53,9 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const isSettingsOrLogs = path === "/settings" || path === "/logs";
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      <header className="sticky top-0 z-40 h-14 sm:h-16 border-b border-border bg-surface/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-4 sm:px-8 lg:px-20">
+    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-clip">
+      <header className="sticky top-0 z-40 border-b border-border bg-surface/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-[1280px] items-center justify-between px-4 sm:px-8 lg:px-20">
           {/* Left: Brand + 4 Core Primary Views */}
           <div className="flex items-center gap-4 md:gap-10">
             <button

@@ -118,7 +118,7 @@ export default function LogsPage() {
   };
 
   return (
-    <div className="flex h-[calc(100dvh-10.5rem)] md:h-[calc(100dvh-10rem)] flex-col">
+    <div className="flex h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-10rem)] flex-col">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="flex items-baseline gap-4 sm:gap-5">
