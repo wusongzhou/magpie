@@ -23,7 +23,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { NativeSelect, Textarea } from "../components/ui/input";
+import { Textarea } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { CONTENT_TYPES } from "../lib/constants";
 import { cn } from "../lib/utils";
 
@@ -178,9 +185,7 @@ export default function LibraryPage() {
       {/* Swiss Editorial Masthead Row */}
       <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            片库
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">片库</h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{stats?.metadataCount ?? 0} 卷</span>
             <span className="mx-2 text-border-strong">/</span>
@@ -276,33 +281,41 @@ export default function LibraryPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <NativeSelect
+          <Select
             value={contentType}
-            onChange={(e) => {
+            onValueChange={(value) => {
               setPage(1);
-              setContentType(e.target.value);
+              setContentType(value);
             }}
-            className="h-8 w-24 rounded-full text-xs"
           >
-            <option value="">全部类型</option>
-            {CONTENT_TYPES.map((ct) => (
-              <option key={ct.key} value={ct.key}>
-                {ct.label}
-              </option>
-            ))}
-          </NativeSelect>
-          <NativeSelect
+            <SelectTrigger className="h-8 w-28 rounded-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">全部类型</SelectItem>
+              {CONTENT_TYPES.map((ct) => (
+                <SelectItem key={ct.key} value={ct.key}>
+                  {ct.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
             value={sortBy}
-            onChange={(e) => {
+            onValueChange={(value) => {
               setPage(1);
-              setSortBy(e.target.value);
+              setSortBy(value);
             }}
-            className="h-8 w-28 rounded-full text-xs"
           >
-            <option value="created_desc">最新录入</option>
-            <option value="release_desc">发行日期</option>
-            <option value="number_asc">番号排序</option>
-          </NativeSelect>
+            <SelectTrigger className="h-8 w-28 rounded-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="created_desc">最新录入</SelectItem>
+              <SelectItem value="release_desc">发行日期</SelectItem>
+              <SelectItem value="number_asc">番号排序</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
@@ -323,7 +336,7 @@ export default function LibraryPage() {
           )}
         </div>
       ) : (
-        <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        <div className="mt-10 grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 lg:gap-8">
           {items.map((item) => {
             const imgSrc = item.posterLocalUrl || item.thumbLocalUrl;
             const year = item.releaseDate ? item.releaseDate.slice(0, 4) : "";
@@ -348,13 +361,13 @@ export default function LibraryPage() {
                     </div>
                   )}
 
-                  {/* Subtle local file indicator badge (Secondary Sage) */}
+                  {/* Subtle local file indicator badge */}
                   {item.mediaFileCount > 0 && (
                     <span
                       title={`${item.mediaFileCount} 个本地视频`}
-                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full border border-secondary/25 bg-secondary-soft/95 px-2 py-0.5 font-mono text-[10px] font-medium text-secondary backdrop-blur-sm"
+                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/90 px-2 py-0.5 font-mono text-[10px] font-medium text-primary-foreground backdrop-blur-sm"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
                       {item.mediaFileCount}
                     </span>
                   )}
@@ -412,9 +425,7 @@ export default function LibraryPage() {
                   className="mt-3 cursor-pointer space-y-1"
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-mono text-xs font-medium text-accent">
-                      {item.number}
-                    </span>
+                    <span className="font-mono text-xs font-medium text-accent">{item.number}</span>
                     <span className="font-mono text-[11px] text-muted-foreground">
                       {item.contentType && item.contentType !== "censored"
                         ? `${item.contentType}${year ? ` · ${year}` : ""}`
@@ -425,9 +436,7 @@ export default function LibraryPage() {
                     {item.title && item.title !== item.number ? item.title : "—"}
                   </h2>
                   {item.studio && (
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      {item.studio}
-                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">{item.studio}</p>
                   )}
                 </div>
               </article>
@@ -481,10 +490,7 @@ export default function LibraryPage() {
             />
 
             <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
-              <Checkbox
-                checked={scrapeNow}
-                onCheckedChange={(v) => setScrapeNow(v === true)}
-              />
+              <Checkbox checked={scrapeNow} onCheckedChange={(v) => setScrapeNow(v === true)} />
               <span>提交后立即刮削</span>
             </label>
 
@@ -542,9 +548,7 @@ export default function LibraryPage() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>删除 {deleteTarget?.number}</DialogTitle>
-            <DialogDescription>
-              仅移除数据库条目，磁盘视频文件不受影响。
-            </DialogDescription>
+            <DialogDescription>仅移除数据库条目，磁盘视频文件不受影响。</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>

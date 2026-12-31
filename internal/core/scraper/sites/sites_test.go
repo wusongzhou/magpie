@@ -92,7 +92,7 @@ func TestJavBusFetchDirectAndSearchFallback(t *testing.T) {
 	site := NewJavBusSite()
 	client := &mockHTTPClient{
 		responses: map[string]*scraper.HTTPResponse{
-			"https://www.javbus.com/SSIS-001": {StatusCode: 200, Body: []byte(javBusDetailHTML)},
+			"https://www.javbus.com/SSIS-001":                          {StatusCode: 200, Body: []byte(javBusDetailHTML)},
 			"https://www.javbus.com/search/390JAC-079&type=&parent=ce": {StatusCode: 200, Body: []byte(javBusSearchHTML)},
 			"https://www.javbus.com/JAC-079":                           {StatusCode: 200, Body: []byte(javBusDetailHTML)},
 		},

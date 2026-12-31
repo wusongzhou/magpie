@@ -259,7 +259,7 @@ func FirstLocalURL(urls []string, lookup map[string]string) string {
 }
 
 type CleanupResult struct {
-	RemovedCount int   `json:"removedCount"`
+	RemovedCount   int   `json:"removedCount"`
 	ReclaimedBytes int64 `json:"reclaimedBytes"`
 }
 

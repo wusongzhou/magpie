@@ -59,7 +59,7 @@ func TestManagerScrapeEndToEnd(t *testing.T) {
 		responses: map[string]*scraper.HTTPResponse{
 			"https://javdb.com/search?q=SSIS-001&locale=zh": {
 				StatusCode: 200,
-				Body: []byte(`<html><body><a class="box" href="/v/xyz"><div class="video-title"><strong>SSIS-001</strong> 中文片名</div></a></body></html>`),
+				Body:       []byte(`<html><body><a class="box" href="/v/xyz"><div class="video-title"><strong>SSIS-001</strong> 中文片名</div></a></body></html>`),
 			},
 			"https://javdb.com/v/xyz": {
 				StatusCode: 200,

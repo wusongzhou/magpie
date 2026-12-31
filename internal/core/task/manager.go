@@ -40,9 +40,9 @@ type EventEmitter func(eventName string, payload any)
 type HTTPClientFactory func(proxyURL string, timeoutSeconds int) (scraper.HTTPClient, error)
 
 type Manager struct {
-	db            *gorm.DB
-	registry      *scraper.Registry
-	resStore      *resource.Store
+	db         *gorm.DB
+	registry   *scraper.Registry
+	resStore   *resource.Store
 	scanner    *library.Scanner
 	organizer  *organize.Organizer
 	getConfig  func() config.Config

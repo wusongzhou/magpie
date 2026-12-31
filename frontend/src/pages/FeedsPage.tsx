@@ -109,9 +109,7 @@ export default function FeedsPage() {
     <div>
       <div className="flex items-end justify-between border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            订阅
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">订阅</h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{feeds.length} 源</span>
             <span className="mx-2 text-border-strong">/</span>
@@ -203,9 +201,7 @@ export default function FeedsPage() {
 
           <TabsContent value="items" className="pt-6">
             {items.length === 0 ? (
-              <div className="py-20 text-center text-sm text-muted-foreground">
-                暂无发现记录
-              </div>
+              <div className="py-20 text-center text-sm text-muted-foreground">暂无发现记录</div>
             ) : (
               <Table>
                 <TableHeader>

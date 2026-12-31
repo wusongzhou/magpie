@@ -9,7 +9,12 @@ interface TagInputProps {
   className?: string;
 }
 
-export function TagInput({ value, onChange, placeholder = "输入后回车添加", className }: TagInputProps) {
+export function TagInput({
+  value,
+  onChange,
+  placeholder = "输入后回车添加",
+  className,
+}: TagInputProps) {
   const [draft, setDraft] = useState("");
 
   const addDraft = () => {

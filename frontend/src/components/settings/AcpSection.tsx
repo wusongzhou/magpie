@@ -26,7 +26,7 @@ export function AcpSection({
   onChangeEnv,
 }: AcpSectionProps) {
   return (
-    <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+    <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
       <div className="md:col-span-4">
         <h2 className="font-serif text-xl font-normal text-foreground">ACP 助理</h2>
       </div>

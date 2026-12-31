@@ -20,19 +20,14 @@ export function ConnectivitySection({
   onRetestOne,
 }: ConnectivitySectionProps) {
   return (
-    <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+    <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
       <div className="md:col-span-4">
         <h2 className="font-serif text-xl font-normal text-foreground">站点连通性</h2>
       </div>
       <div className="space-y-5 md:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onTestRoute}
-              disabled={testingBatch}
-            >
+            <Button variant="outline" size="sm" onClick={onTestRoute} disabled={testingBatch}>
               {testingBatch ? "测试中..." : "测试当前路由"}
             </Button>
             <Button size="sm" onClick={onTestAll} disabled={testingBatch}>
@@ -40,7 +35,7 @@ export function ConnectivitySection({
             </Button>
           </div>
           {results.length > 0 && (
-            <span className="rounded-full bg-secondary-soft px-2.5 py-0.5 font-mono text-xs text-secondary">
+            <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-mono text-xs text-primary">
               可达 {results.filter((r) => r.ok).length} / {results.length}
             </span>
           )}
@@ -60,7 +55,7 @@ export function ConnectivitySection({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 shrink-0 rounded-full",
-                      res.ok ? "bg-secondary" : "bg-destructive",
+                      res.ok ? "bg-emerald-700" : "bg-destructive",
                     )}
                   />
                   <span className="truncate">{res.displayName}</span>

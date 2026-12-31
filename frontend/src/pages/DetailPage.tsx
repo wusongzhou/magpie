@@ -23,7 +23,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input, NativeSelect, Textarea } from "../components/ui/input";
+import { Input, Textarea } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import {
   Table,
   TableBody,
@@ -414,9 +421,7 @@ export default function DetailPage() {
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <span className="text-xs text-muted-foreground">{label}</span>
-          {src && (
-            <span className="font-mono text-[10px] text-accent/80">{src}</span>
-          )}
+          {src && <span className="font-mono text-[10px] text-accent/80">{src}</span>}
         </div>
         <button
           type="button"
@@ -549,17 +554,8 @@ export default function DetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleToggleFavorite()}
-            >
-              <Heart
-                className={cn(
-                  "h-3.5 w-3.5",
-                  item.isFavorite && "fill-accent text-accent",
-                )}
-              />
+            <Button variant="outline" size="sm" onClick={() => void handleToggleFavorite()}>
+              <Heart className={cn("h-3.5 w-3.5", item.isFavorite && "fill-accent text-accent")} />
               {item.isFavorite ? "已收藏" : "收藏"}
             </Button>
             <Button size="sm" onClick={() => void handleScrape(false)}>
@@ -593,7 +589,12 @@ export default function DetailPage() {
             <Button variant="ghost" size="sm" onClick={() => void setAllLocks(false)}>
               全解
             </Button>
-            <Button variant="ghost" size="sm" className="hover:text-destructive" onClick={() => setDeleteOpen(true)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hover:text-destructive"
+              onClick={() => setDeleteOpen(true)}
+            >
               删除
             </Button>
           </div>
@@ -634,9 +635,7 @@ export default function DetailPage() {
             <div className="divide-y divide-border border-t border-border pt-2">
               {Object.entries(detail.scores ?? {}).map(([site, score]) => (
                 <div key={site} className="flex items-baseline justify-between py-2.5">
-                  <span className="font-mono text-xs uppercase text-muted-foreground">
-                    {site}
-                  </span>
+                  <span className="font-mono text-xs uppercase text-muted-foreground">{site}</span>
                   <span className="font-serif text-xl text-foreground">
                     {score ?? 0}
                     <span className="ml-1 font-sans text-xs text-muted-foreground">/ 10</span>
@@ -723,22 +722,14 @@ export default function DetailPage() {
 
               <div>
                 {renderFieldLabel("演员", "actors")}
-                <TagInput
-                  value={form.actors}
-                  onChange={(actors) => setForm({ ...form, actors })}
-                />
+                <TagInput value={form.actors} onChange={(actors) => setForm({ ...form, actors })} />
               </div>
               <div>
                 {renderFieldLabel("标签", "tags")}
-                <TagInput
-                  value={form.tags}
-                  onChange={(tags) => setForm({ ...form, tags })}
-                />
+                <TagInput value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
               </div>
               <div>
-                <div className="mb-1.5 text-xs text-muted-foreground">
-                  我的标签（与刮削隔离）
-                </div>
+                <div className="mb-1.5 text-xs text-muted-foreground">我的标签（与刮削隔离）</div>
                 <TagInput
                   value={userTags}
                   onChange={(next) => void handleUserTagsChange(next)}
@@ -763,9 +754,7 @@ export default function DetailPage() {
 
             <TabsContent value="compare" className="pt-6">
               {sources.length === 0 ? (
-                <div className="py-16 text-center text-sm text-muted-foreground">
-                  暂无多源快照
-                </div>
+                <div className="py-16 text-center text-sm text-muted-foreground">暂无多源快照</div>
               ) : (
                 <Table>
                   <TableHeader>
@@ -780,9 +769,7 @@ export default function DetailPage() {
                   <TableBody>
                     {compareFields.map((row) => (
                       <TableRow key={row.key}>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {row.label}
-                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{row.label}</TableCell>
                         <TableCell>
                           <div>{row.current || "—"}</div>
                           {item.fieldSources?.[row.key] && (
@@ -817,9 +804,7 @@ export default function DetailPage() {
 
             <TabsContent value="stills" className="pt-6">
               {allLocalStills.length === 0 ? (
-                <div className="py-16 text-center text-sm text-muted-foreground">
-                  尚无本地剧照
-                </div>
+                <div className="py-16 text-center text-sm text-muted-foreground">尚无本地剧照</div>
               ) : (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {allLocalStills.map((url) => (
@@ -856,23 +841,23 @@ export default function DetailPage() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>新建 {item.number} 同号条目</DialogTitle>
-            <DialogDescription>
-              用于区分不同片商或有码/无码撞号版本。
-            </DialogDescription>
+            <DialogDescription>用于区分不同片商或有码/无码撞号版本。</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">内容类型</label>
-              <NativeSelect
-                value={variantType}
-                onChange={(e) => setVariantType(e.target.value)}
-              >
-                {CONTENT_TYPES.map((ct) => (
-                  <option key={ct.key} value={ct.key}>
-                    {ct.label} ({ct.key})
-                  </option>
-                ))}
-              </NativeSelect>
+              <Select value={variantType} onValueChange={setVariantType}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CONTENT_TYPES.map((ct) => (
+                    <SelectItem key={ct.key} value={ct.key}>
+                      {ct.label} ({ct.key})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">片商（可选）</label>
@@ -899,9 +884,7 @@ export default function DetailPage() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>删除 {item.number}</DialogTitle>
-            <DialogDescription>
-              仅移除数据库条目，磁盘视频文件不受影响。
-            </DialogDescription>
+            <DialogDescription>仅移除数据库条目，磁盘视频文件不受影响。</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteOpen(false)}>

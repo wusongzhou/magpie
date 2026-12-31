@@ -52,8 +52,8 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <header className="sticky top-0 z-40 h-16 border-b border-border-strong/70 bg-surface/92 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-8 sm:px-12">
+      <header className="sticky top-0 z-40 h-16 border-b border-border bg-surface/92 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-12 lg:px-20">
           {/* Left: Brand + 4 Core Primary Views */}
           <div className="flex items-center gap-10">
             <button
@@ -82,8 +82,8 @@ export default function AppLayout({ children }: AppLayoutProps) {
                     className={cn(
                       "relative flex h-full items-center text-[14px] transition-colors cursor-pointer",
                       active
-                        ? "font-medium text-primary after:absolute after:bottom-[-1px] after:left-0 after:right-0 after:h-[2px] after:bg-primary"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "font-medium text-primary after:absolute after:bottom-[-1px] after:left-0 after:right-0 after:h-[2px] after:bg-secondary"
+                        : "text-muted-foreground hover:text-primary",
                     )}
                   >
                     {item.label}
@@ -122,7 +122,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
             >
               <Activity className="h-4 w-4" />
               {activeTasks > 0 && (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground">
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 font-mono text-[10px] font-medium text-secondary-foreground">
                   {activeTasks}
                 </span>
               )}
@@ -145,7 +145,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
         </div>
       </header>
 
-      <main className="flex-1 px-8 py-10 sm:px-12 sm:py-12">
+      <main className="flex-1 px-12 py-12 lg:px-20 lg:py-16">
         <div className="mx-auto w-full max-w-[1280px]">{children}</div>
       </main>
     </div>

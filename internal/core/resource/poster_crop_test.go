@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gorm.io/gorm"
 	"magpie/internal/core/db"
 	"magpie/internal/core/resource"
 	"magpie/internal/model"
-	"gorm.io/gorm"
 )
 
 func writeTestImage(t *testing.T, w, h int) []byte {
@@ -153,11 +153,11 @@ func TestShouldCropPosterRules(t *testing.T) {
 		cw, ch, pw, ph int
 		want           bool
 	}{
-		{800, 538, 0, 0, true},       // missing local poster
-		{800, 538, 147, 200, true},   // tiny poster
-		{800, 538, 380, 480, true},   // 480 < 0.9*538
-		{800, 538, 380, 500, false},  // 500 >= 0.9*538
-		{0, 0, 100, 100, false},      // unknown cover size
+		{800, 538, 0, 0, true},      // missing local poster
+		{800, 538, 147, 200, true},  // tiny poster
+		{800, 538, 380, 480, true},  // 480 < 0.9*538
+		{800, 538, 380, 500, false}, // 500 >= 0.9*538
+		{0, 0, 100, 100, false},     // unknown cover size
 	}
 	for i, c := range cases {
 		got := resource.ShouldCropPoster(c.cw, c.ch, c.pw, c.ph, resource.PosterCropSkipRatio)

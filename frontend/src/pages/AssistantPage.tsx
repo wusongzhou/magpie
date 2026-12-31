@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CornerDownLeft, Plug, PlugZap, RotateCcw, ShieldAlert, Square, Wrench } from "lucide-react";
+import {
+  CornerDownLeft,
+  Plug,
+  PlugZap,
+  RotateCcw,
+  ShieldAlert,
+  Square,
+  Wrench,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 import { AcpEvent } from "../../bindings/events";
-import {
-  AcpService,
-  type ACPPreset,
-  type ACPStatus,
-} from "../../bindings/magpie/internal/app";
-import type { Event as ACPEventPayload, PermissionOption } from "../../bindings/magpie/internal/core/acp";
+import { AcpService, type ACPPreset, type ACPStatus } from "../../bindings/magpie/internal/app";
+import type {
+  Event as ACPEventPayload,
+  PermissionOption,
+} from "../../bindings/magpie/internal/core/acp";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/input";
 import { cn } from "../lib/utils";
@@ -54,10 +61,7 @@ export default function AssistantPage() {
 
   const refreshStatus = async () => {
     try {
-      const [st, list] = await Promise.all([
-        AcpService.GetStatus(),
-        AcpService.ListPresets(),
-      ]);
+      const [st, list] = await Promise.all([AcpService.GetStatus(), AcpService.ListPresets()]);
       setStatus(st);
       setPresets(list ?? []);
       setStreaming(st.busy);
@@ -83,10 +87,7 @@ export default function AssistantPage() {
         case "chunk":
           setMessages((prev) => {
             if (prev.length === 0 || prev[prev.length - 1].role !== "assistant") {
-              return [
-                ...prev,
-                { id: `a-${Date.now()}`, role: "assistant", text: ev.text ?? "" },
-              ];
+              return [...prev, { id: `a-${Date.now()}`, role: "assistant", text: ev.text ?? "" }];
             }
             const next = [...prev];
             const last = { ...next[next.length - 1] };
@@ -269,9 +270,7 @@ export default function AssistantPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="flex items-baseline gap-4">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            助理
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">助理</h1>
           <button
             type="button"
             onClick={() => navigate("/settings")}
@@ -291,7 +290,12 @@ export default function AssistantPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void handleReset()} disabled={streaming}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleReset()}
+            disabled={streaming}
+          >
             <RotateCcw className="h-3.5 w-3.5" />
             新会话
           </Button>
@@ -320,9 +324,7 @@ export default function AssistantPage() {
       <div className="flex-1 overflow-y-auto py-8">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
-            <p className="font-serif text-2xl font-normal text-foreground">
-              通过 ACP 驱动本地代理
-            </p>
+            <p className="font-serif text-2xl font-normal text-foreground">通过 ACP 驱动本地代理</p>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
@@ -388,9 +390,7 @@ export default function AssistantPage() {
                   <span className="font-mono text-xs text-muted-foreground">...</span>
                 )}
 
-                {msg.error && (
-                  <p className="font-mono text-xs text-destructive">{msg.error}</p>
-                )}
+                {msg.error && <p className="font-mono text-xs text-destructive">{msg.error}</p>}
               </article>
             ))}
 

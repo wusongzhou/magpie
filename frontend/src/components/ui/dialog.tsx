@@ -14,7 +14,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-strong bg-card p-6 text-card-foreground shadow-2xl focus:outline-none max-h-[88vh] overflow-y-auto",
+        "fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border-strong bg-card p-6 text-card-foreground shadow-2xl focus:outline-none max-h-[88vh] overflow-y-auto",
         className,
       )}
       {...props}
@@ -58,10 +58,5 @@ export function DialogDescription({
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn("mt-6 flex items-center justify-end gap-2.5", className)}
-      {...props}
-    />
-  );
+  return <div className={cn("mt-6 flex items-center justify-end gap-2.5", className)} {...props} />;
 }

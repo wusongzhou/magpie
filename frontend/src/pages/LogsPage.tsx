@@ -7,7 +7,13 @@ import { LogEntry } from "../../bindings/events";
 import { SystemService } from "../../bindings/magpie/internal/app";
 import type { Entry } from "../../bindings/magpie/internal/core/applog";
 import { Button } from "../components/ui/button";
-import { NativeSelect } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { cn } from "../lib/utils";
@@ -111,9 +117,7 @@ export default function LogsPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            日志
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">日志</h1>
           <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
             <button
               type="button"
@@ -136,7 +140,12 @@ export default function LogsPage() {
             <Switch checked={autoScroll} onCheckedChange={setAutoScroll} />
             <span>自动滚动</span>
           </label>
-          <Button variant="outline" size="sm" onClick={() => void handleCopy()} disabled={filtered.length === 0}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleCopy()}
+            disabled={filtered.length === 0}
+          >
             <Copy className="h-3.5 w-3.5" />
             复制
           </Button>
@@ -171,17 +180,18 @@ export default function LogsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect
-            value={moduleName}
-            onChange={(e) => setModuleName(e.target.value)}
-            className="h-8 w-32 rounded-full font-mono text-xs"
-          >
-            {MODULES.map((m) => (
-              <option key={m.key || "all"} value={m.key}>
-                {m.label}
-              </option>
-            ))}
-          </NativeSelect>
+          <Select value={moduleName} onValueChange={setModuleName}>
+            <SelectTrigger className="h-8 w-32 rounded-full font-mono text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MODULES.map((m) => (
+                <SelectItem key={m.key || "all"} value={m.key}>
+                  {m.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <div className="relative w-52">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -197,9 +207,7 @@ export default function LogsPage() {
       {/* Monospace Log Stream */}
       <div className="flex-1 overflow-y-auto py-3 font-mono text-xs">
         {filtered.length === 0 ? (
-          <div className="py-24 text-center font-sans text-sm text-muted-foreground">
-            暂无日志
-          </div>
+          <div className="py-24 text-center font-sans text-sm text-muted-foreground">暂无日志</div>
         ) : (
           <div className="divide-y divide-border/40">
             {filtered.map((entry) => (
@@ -225,9 +233,7 @@ export default function LogsPage() {
                 <span className="w-20 shrink-0 truncate text-[11px] text-accent">
                   {entry.module}
                 </span>
-                <span className="min-w-0 flex-1 break-all text-foreground">
-                  {entry.message}
-                </span>
+                <span className="min-w-0 flex-1 break-all text-foreground">{entry.message}</span>
               </div>
             ))}
             <div ref={bottomRef} />

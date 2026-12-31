@@ -471,8 +471,8 @@ func TestKin8FC2ClubAndXCitySites(t *testing.T) {
 
 	client := &mockHTTPClient{
 		responses: map[string]*scraper.HTTPResponse{
-			"https://www.kin8tengoku.com/movie/0042": {StatusCode: http.StatusOK, Body: []byte(kin8HTML)},
-			"https://fc2club.top/html/FC2-7654321.html": {StatusCode: http.StatusOK, Body: []byte(fc2clubHTML)},
+			"https://www.kin8tengoku.com/movie/0042":              {StatusCode: http.StatusOK, Body: []byte(kin8HTML)},
+			"https://fc2club.top/html/FC2-7654321.html":           {StatusCode: http.StatusOK, Body: []byte(fc2clubHTML)},
 			"https://xcity.jp/result_published/?q=SSIS001&num=30": {StatusCode: http.StatusOK, Body: []byte(xcitySearchHTML)},
 			"https://xcity.jp/avod/detail/?id=999":                {StatusCode: http.StatusOK, Body: []byte(xcityWrongHTML)},
 			"https://xcity.jp/avod/detail/?id=123":                {StatusCode: http.StatusOK, Body: []byte(xcityDetailHTML)},

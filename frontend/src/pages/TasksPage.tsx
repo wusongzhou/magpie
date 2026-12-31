@@ -18,7 +18,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input, NativeSelect } from "../components/ui/input";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import {
   Table,
@@ -34,9 +41,9 @@ import { cn } from "../lib/utils";
 function statusDotClass(status: string) {
   switch (status) {
     case "succeeded":
-      return "bg-secondary";
+      return "bg-emerald-700";
     case "running":
-      return "bg-primary animate-pulse";
+      return "bg-secondary animate-pulse";
     case "failed":
       return "bg-destructive";
     default:
@@ -176,9 +183,7 @@ export default function TasksPage() {
     <div>
       <div className="flex items-end justify-between border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            任务
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">任务</h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{tasks.length} 队列</span>
             <span className="mx-2 text-border-strong">/</span>
@@ -237,7 +242,9 @@ export default function TasksPage() {
                       <TableCell className="font-mono text-xs">{task.kind}</TableCell>
                       <TableCell>
                         <span className="inline-flex items-center gap-2 text-xs">
-                          <span className={cn("h-1.5 w-1.5 rounded-full", statusDotClass(task.status))} />
+                          <span
+                            className={cn("h-1.5 w-1.5 rounded-full", statusDotClass(task.status))}
+                          />
                           <span>{task.status}</span>
                         </span>
                       </TableCell>
@@ -368,16 +375,18 @@ export default function TasksPage() {
             </div>
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">动作</label>
-              <NativeSelect
-                value={schedKind}
-                onChange={(e) => setSchedKind(e.target.value)}
-              >
-                {Object.entries(KIND_LABELS).map(([kind, label]) => (
-                  <option key={kind} value={kind}>
-                    {label}
-                  </option>
-                ))}
-              </NativeSelect>
+              <Select value={schedKind} onValueChange={setSchedKind}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(KIND_LABELS).map(([kind, label]) => (
+                    <SelectItem key={kind} value={kind}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="mb-1.5 block text-xs text-muted-foreground">

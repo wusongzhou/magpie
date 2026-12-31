@@ -18,7 +18,8 @@ Guidance for AI coding agents (Codex, CodeBuddy, Gemini CLI, Antigravity, etc.) 
 Follow these non-negotiable UI/UX rules for all frontend work:
 
 - **Visual Language**: Anthropic-inspired **Editorial Minimalism + Warm Modernism + Swiss Graphic Design**:
-  - Warm alabaster paper `#FAF9F5`, deep charcoal ink `#141413`, terracotta accent `#D97757`, 1px warm hairline borders `#E6E2D8`.
+  - **Tokens**: Canvas `#FAF9F5`, Ink `#141413`, Surface `#F0EEE6`, Muted `#6B6965`, Border `#DEDCD4`, Accent `#C96442`.
+  - **Layout & Typography**: Max width `1280px`, horizontal padding `48–80px`, section vertical padding `96–144px` (`py-16 lg:py-24`), grid gap `24–32px`, card radius `0–8px`, `1px` hairline dividers, body line-height `1.6–1.8`, heading tracking `-0.03em`.
   - Serif display headings (`font-serif`), monospace for numbers, paths, latencies, and logs (`font-mono`).
 - **Light Paper Only**: **Do NOT add dark mode or a theme toggle.**
 - **Zero Bloat**: Avoid redundant SaaS explanatory subtitles under section headings, nested card-in-card boxes ("carditis"), and decorative KPI metric cards. Prefer 12-column Swiss hairline grids and quiet typography.

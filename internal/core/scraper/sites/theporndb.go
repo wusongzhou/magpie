@@ -56,17 +56,17 @@ func (m *tpdbMedia) best() string {
 }
 
 type tpdbRecord struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	Type        string `json:"type"`
-	ExternalID  string `json:"external_id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Date        string `json:"date"`
-	Duration    int    `json:"duration"`
-	Rating      float64 `json:"rating"`
-	Poster      string `json:"poster"`
-	Image       string `json:"image"`
+	ID          string     `json:"id"`
+	Slug        string     `json:"slug"`
+	Type        string     `json:"type"`
+	ExternalID  string     `json:"external_id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Date        string     `json:"date"`
+	Duration    int        `json:"duration"`
+	Rating      float64    `json:"rating"`
+	Poster      string     `json:"poster"`
+	Image       string     `json:"image"`
 	Posters     *tpdbMedia `json:"posters"`
 	Background  *tpdbMedia `json:"background"`
 	Site        *struct {

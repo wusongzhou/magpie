@@ -35,10 +35,10 @@ type Event struct {
 
 // MCPServerSpec is passed in session/new mcpServers so the ACP agent can invoke Magpie tools.
 type MCPServerSpec struct {
-	Type    string            `json:"type"`
-	Name    string            `json:"name"`
-	URL     string            `json:"url"`
-	Headers []MCPHeaderSpec   `json:"headers,omitempty"`
+	Type    string          `json:"type"`
+	Name    string          `json:"name"`
+	URL     string          `json:"url"`
+	Headers []MCPHeaderSpec `json:"headers,omitempty"`
 }
 
 type MCPHeaderSpec struct {

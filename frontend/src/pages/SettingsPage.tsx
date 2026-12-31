@@ -13,7 +13,14 @@ import {
 } from "../../bindings/magpie/internal/app";
 import type { Config } from "../../bindings/magpie/internal/core/config";
 import { Button } from "../components/ui/button";
-import { Input, NativeSelect } from "../components/ui/input";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { AcpSection } from "../components/settings/AcpSection";
 import { ConnectivitySection } from "../components/settings/ConnectivitySection";
@@ -144,7 +151,13 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   }, []);
 
   const toggleOrderedItem = (
-    key: "siteOrder" | "titlePriority" | "posterPriority" | "actorsPriority" | "tagsPriority" | "downloadResources",
+    key:
+      | "siteOrder"
+      | "titlePriority"
+      | "posterPriority"
+      | "actorsPriority"
+      | "tagsPriority"
+      | "downloadResources",
     val: string,
   ) => {
     setState((prev) => {
@@ -218,10 +231,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         acp: {
           preset: state.acpPreset || DEFAULT_SETTINGS.acpPreset,
           command: state.acpCommand.trim(),
-          args: state.acpArgs
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean),
+          args: state.acpArgs.trim().split(/\s+/).filter(Boolean),
           env: Object.fromEntries(
             state.acpEnv
               .split("\n")
@@ -355,9 +365,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                     : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
                 )}
               >
-                {active && (
-                  <span className="font-mono text-[10px] font-semibold">{idx + 1}</span>
-                )}
+                {active && <span className="font-mono text-[10px] font-semibold">{idx + 1}</span>}
                 <span>{s.displayName}</span>
               </button>
             );
@@ -372,9 +380,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div className="flex items-baseline gap-6">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            设置
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">设置</h1>
           <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
             <span className="rounded-full bg-card px-3 py-1 font-medium text-foreground shadow-2xs">
               偏好设置
@@ -396,7 +402,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
       {/* Swiss 12-Column Hairline Sections */}
       <div className="divide-y divide-border">
         {/* 1. General & Network */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">常规与网络</h2>
           </div>
@@ -419,7 +425,10 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   max={300}
                   value={state.timeoutSeconds}
                   onChange={(e) =>
-                    setState({ ...state, timeoutSeconds: Number(e.target.value) || DEFAULT_SETTINGS.timeoutSeconds })
+                    setState({
+                      ...state,
+                      timeoutSeconds: Number(e.target.value) || DEFAULT_SETTINGS.timeoutSeconds,
+                    })
                   }
                   className="font-mono"
                 />
@@ -437,7 +446,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         </section>
 
         {/* 2. Multi-source & Content-Type Routing */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">多源路由</h2>
           </div>
@@ -527,7 +536,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         </section>
 
         {/* 3. Watermark */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">封面水印</h2>
           </div>
@@ -542,15 +551,20 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <div>
                 <label className="mb-2 block text-xs text-muted-foreground">位置</label>
-                <NativeSelect
+                <Select
                   value={state.watermarkPosition}
-                  onChange={(e) => setState({ ...state, watermarkPosition: e.target.value })}
+                  onValueChange={(value) => setState({ ...state, watermarkPosition: value })}
                 >
-                  <option value="top-left">左上</option>
-                  <option value="top-right">右上</option>
-                  <option value="bottom-left">左下</option>
-                  <option value="bottom-right">右下</option>
-                </NativeSelect>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="top-left">左上</SelectItem>
+                    <SelectItem value="top-right">右上</SelectItem>
+                    <SelectItem value="bottom-left">左下</SelectItem>
+                    <SelectItem value="bottom-right">右下</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <label className="mb-2 block text-xs text-muted-foreground">高度比例</label>
@@ -561,7 +575,10 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                   step={0.01}
                   value={state.watermarkScale}
                   onChange={(e) =>
-                    setState({ ...state, watermarkScale: Number(e.target.value) || DEFAULT_SETTINGS.watermarkScale })
+                    setState({
+                      ...state,
+                      watermarkScale: Number(e.target.value) || DEFAULT_SETTINGS.watermarkScale,
+                    })
                   }
                   className="font-mono"
                 />
@@ -571,7 +588,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         </section>
 
         {/* 4. Emby / Jellyfin Media Server */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">媒体服务器</h2>
           </div>
@@ -579,14 +596,19 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
               <div>
                 <label className="mb-2 block text-xs text-muted-foreground">类型</label>
-                <NativeSelect
+                <Select
                   value={state.msType}
-                  onChange={(e) => setState({ ...state, msType: e.target.value })}
+                  onValueChange={(value) => setState({ ...state, msType: value })}
                 >
-                  <option value="">未启用</option>
-                  <option value="emby">Emby</option>
-                  <option value="jellyfin">Jellyfin</option>
-                </NativeSelect>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">未启用</SelectItem>
+                    <SelectItem value="emby">Emby</SelectItem>
+                    <SelectItem value="jellyfin">Jellyfin</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-2 block text-xs text-muted-foreground">服务地址</label>
@@ -633,15 +655,13 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
           totalSites={sites.length}
           testingBatch={testingBatch}
           results={batchResults}
-          onTestRoute={() =>
-            void handleTestBatch(state.contentRoutes[activeRouteType] ?? [])
-          }
+          onTestRoute={() => void handleTestBatch(state.contentRoutes[activeRouteType] ?? [])}
           onTestAll={() => void handleTestBatch([])}
           onRetestOne={(siteName) => void handleTestSite(siteName)}
         />
 
         {/* 6. Site Mirrors & Credentials */}
-        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">站点凭证</h2>
           </div>
@@ -649,19 +669,24 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
               <div>
                 <label className="mb-2 block text-xs text-muted-foreground">站点</label>
-                <NativeSelect
+                <Select
                   value={credSite}
-                  onChange={(e) => {
-                    setCredSite(e.target.value);
+                  onValueChange={(value) => {
+                    setCredSite(value);
                     setSiteCheckResult(null);
                   }}
                 >
-                  {sites.map((s) => (
-                    <option key={s.name} value={s.name}>
-                      {s.displayName}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sites.map((s) => (
+                      <SelectItem key={s.name} value={s.name}>
+                        {s.displayName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-2 block text-xs text-muted-foreground">自定义镜像</label>
@@ -761,7 +786,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
 
         {/* 7. Colophon / Maintenance */}
         {appInfo && (
-          <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12">
+          <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
             <div className="md:col-span-4">
               <h2 className="font-serif text-xl font-normal text-foreground">关于</h2>
             </div>

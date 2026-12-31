@@ -2,11 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
 import { toast } from "sonner";
-import {
-  ActorService,
-  type ActorDetail,
-  type ActorItem,
-} from "../../bindings/magpie/internal/app";
+import { ActorService, type ActorDetail, type ActorItem } from "../../bindings/magpie/internal/app";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -16,7 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input, NativeSelect, Textarea } from "../components/ui/input";
+import { Input, Textarea } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import {
   Table,
   TableBody,
@@ -134,9 +137,7 @@ export default function ActorsPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            演员
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">演员</h1>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {actors.length} 位
           </span>
@@ -231,14 +232,16 @@ export default function ActorsPage() {
               </div>
               <div>
                 <label className="mb-1.5 block text-xs text-muted-foreground">性别</label>
-                <NativeSelect
-                  value={editGender}
-                  onChange={(e) => setEditGender(e.target.value)}
-                >
-                  <option value="unknown">unknown</option>
-                  <option value="female">female</option>
-                  <option value="male">male</option>
-                </NativeSelect>
+                <Select value={editGender} onValueChange={setEditGender}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unknown">unknown</SelectItem>
+                    <SelectItem value="female">female</SelectItem>
+                    <SelectItem value="male">male</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <label className="mb-1.5 block text-xs text-muted-foreground">生日</label>
@@ -271,20 +274,24 @@ export default function ActorsPage() {
                 合并重复演员（将当前演员及别名并入目标）
               </label>
               <div className="flex items-center gap-2.5">
-                <NativeSelect
-                  value={mergeTargetId}
-                  onChange={(e) => setMergeTargetId(Number(e.target.value))}
-                  className="flex-1"
+                <Select
+                  value={String(mergeTargetId)}
+                  onValueChange={(value) => setMergeTargetId(Number(value))}
                 >
-                  <option value={0}>选择目标演员...</option>
-                  {actors
-                    .filter((a) => a.id !== selected?.actor.id)
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.filmCount} 部)
-                      </option>
-                    ))}
-                </NativeSelect>
+                  <SelectTrigger className="flex-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">选择目标演员...</SelectItem>
+                    {actors
+                      .filter((a) => a.id !== selected?.actor.id)
+                      .map((a) => (
+                        <SelectItem key={a.id} value={String(a.id)}>
+                          {a.name} ({a.filmCount} 部)
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
                 <Button
                   variant="outline"
                   size="sm"

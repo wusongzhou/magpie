@@ -42,9 +42,9 @@ func TestNumberVariantsAndSelect(t *testing.T) {
 
 func TestGuessContentTypeAndExtract(t *testing.T) {
 	cases := []struct {
-		input      string
-		wantNum    string
-		wantType   string
+		input    string
+		wantNum  string
+		wantType string
 	}{
 		{"[Thz.la]ssis-001-C.mp4", "SSIS-001", "censored"},
 		{"FC2-PPV-1234567.mkv", "FC2-PPV-1234567", "fc2"},

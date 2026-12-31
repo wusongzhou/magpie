@@ -21,7 +21,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input, NativeSelect } from "../components/ui/input";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import {
   Table,
@@ -289,11 +296,7 @@ export default function MediaLibrariesPage() {
       if (bindSelectedMetaId > 0) {
         await LibraryService.BindMediaFileToMetadata(bindTarget.id, bindSelectedMetaId);
       } else {
-        await LibraryService.BindMediaFile(
-          bindTarget.id,
-          bindNumber.trim(),
-          bindScrapeIfMissing,
-        );
+        await LibraryService.BindMediaFile(bindTarget.id, bindNumber.trim(), bindScrapeIfMissing);
       }
       toast.success(`已指认 ${bindNumber.trim()}`);
       setBindTarget(null);
@@ -346,18 +349,14 @@ export default function MediaLibrariesPage() {
   };
 
   const toggleSelect = (id: number) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   return (
     <div>
       <div className="flex items-end justify-between border-b border-border pb-6">
         <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">
-            媒体库
-          </h1>
+          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">媒体库</h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{libraries.length} 目录</span>
             <span className="mx-2 text-border-strong">/</span>
@@ -449,31 +448,36 @@ export default function MediaLibrariesPage() {
           <TabsContent value="files" className="space-y-6 pt-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
-                <NativeSelect
-                  value={filterLibId}
-                  onChange={(e) => setFilterLibId(Number(e.target.value))}
-                  className="w-36"
+                <Select
+                  value={String(filterLibId)}
+                  onValueChange={(value) => setFilterLibId(Number(value))}
                 >
-                  <option value={0}>全部目录</option>
-                  {libraries.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger className="w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">全部目录</SelectItem>
+                    {libraries.map((l) => (
+                      <SelectItem key={l.id} value={String(l.id)}>
+                        {l.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
-                <NativeSelect
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="w-28"
-                >
-                  <option value="">全部状态</option>
-                  {Object.entries(FILE_STATUS_LABELS).map(([status, label]) => (
-                    <option key={status} value={status}>
-                      {label}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <Select value={filterStatus} onValueChange={setFilterStatus}>
+                  <SelectTrigger className="w-28">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">全部状态</SelectItem>
+                    {Object.entries(FILE_STATUS_LABELS).map(([status, label]) => (
+                      <SelectItem key={status} value={status}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
                 <div className="relative w-56">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -673,27 +677,37 @@ export default function MediaLibrariesPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1.5 block text-xs text-muted-foreground">监控级别</label>
-                <NativeSelect
+                <Select
                   value={libForm.automation}
-                  onChange={(e) => setLibForm({ ...libForm, automation: e.target.value })}
+                  onValueChange={(value) => setLibForm({ ...libForm, automation: value })}
                 >
-                  <option value="none">关闭</option>
-                  <option value="watch">仅监控关联</option>
-                  <option value="scrape">监控并刮削</option>
-                </NativeSelect>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">关闭</SelectItem>
+                    <SelectItem value="watch">仅监控关联</SelectItem>
+                    <SelectItem value="scrape">监控并刮削</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <label className="mb-1.5 block text-xs text-muted-foreground">整理方式</label>
-                <NativeSelect
+                <Select
                   value={libForm.moveMode}
-                  onChange={(e) => setLibForm({ ...libForm, moveMode: e.target.value })}
+                  onValueChange={(value) => setLibForm({ ...libForm, moveMode: value })}
                 >
-                  <option value="move">move</option>
-                  <option value="copy">copy</option>
-                  <option value="hardlink">hardlink</option>
-                  <option value="symlink">symlink</option>
-                  <option value="strm">strm</option>
-                </NativeSelect>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="move">move</SelectItem>
+                    <SelectItem value="copy">copy</SelectItem>
+                    <SelectItem value="hardlink">hardlink</SelectItem>
+                    <SelectItem value="symlink">symlink</SelectItem>
+                    <SelectItem value="strm">strm</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -833,8 +847,7 @@ export default function MediaLibrariesPage() {
                         <span className="truncate">
                           <span className="font-mono text-accent">#{cand.id}</span> ·{" "}
                           {cand.contentType}
-                          {cand.studio ? ` · ${cand.studio}` : ""} ·{" "}
-                          {cand.title || cand.number}
+                          {cand.studio ? ` · ${cand.studio}` : ""} · {cand.title || cand.number}
                         </span>
                       </button>
                     );

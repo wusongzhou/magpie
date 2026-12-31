@@ -1,12 +1,48 @@
-.task
-.wails
-bin
-build/bin
-data/
-frontend/dist
-frontend/node_modules
-build/ios/xcode/wails-path.env
+# Build outputs & binaries
+bin/
+dist/
+build/bin/
 *.exe
+*.dll
+*.so
+*.dylib
+*.syso
+*.msi
+*.zip
+*.tar.gz
+SHA256SUMS.txt
+
+# Wails & Task caches
+.task/
+.wails/
+build/ios/xcode/wails-path.env
+
+# Runtime data, logs & SQLite databases
+data/
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# Frontend (Bun / Vite / Node)
+frontend/dist/
+frontend/node_modules/
+frontend/.vite/
+frontend/*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
