@@ -117,6 +117,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
   const [cleaning, setCleaning] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<CheckResult | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
   const [sites, setSites] = useState<SiteInfo[]>([]);
@@ -292,6 +293,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
+    setUpdateError(null);
     try {
       const res = await SystemService.CheckForUpdate();
       setUpdateResult(res);
@@ -301,7 +303,9 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
         toast.success(`当前已是最新版本 (${res?.currentVersion || appInfo?.version || ""})`);
       }
     } catch (err) {
-      toast.error(String(err));
+      const msg = String(err).replace(/^RuntimeError:\s*/i, "");
+      setUpdateError(msg);
+      toast.error(msg);
     } finally {
       setCheckingUpdate(false);
     }
@@ -532,8 +536,10 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
     <div>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
-        <div className="flex items-baseline gap-6">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">设置</h1>
+        <div className="flex items-baseline gap-4 sm:gap-6">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            设置
+          </h1>
           <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
             <span className="rounded-full bg-card px-3 py-1 font-medium text-foreground shadow-2xs">
               偏好设置
@@ -555,7 +561,7 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
       {/* Swiss 12-Column Hairline Sections */}
       <div className="divide-y divide-border">
         {/* 1. General & Network */}
-        <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
+        <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12 md:py-16 lg:py-24">
           <div className="md:col-span-4">
             <h2 className="font-serif text-xl font-normal text-foreground">常规与网络</h2>
           </div>
@@ -1019,15 +1025,15 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
 
         {/* 7. Colophon / Maintenance */}
         {appInfo && (
-          <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-12 lg:py-24">
+          <section className="grid grid-cols-1 gap-8 py-10 md:grid-cols-12 md:py-16 lg:py-24">
             <div className="md:col-span-4">
               <h2 className="font-serif text-xl font-normal text-foreground">关于</h2>
             </div>
             <div className="space-y-5 md:col-span-8">
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/60 pb-2.5">
                   <span className="text-muted-foreground">版本</span>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="font-mono text-foreground">
                       {appInfo.name} {appInfo.version}
                     </span>
@@ -1046,6 +1052,25 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                     </Button>
                   </div>
                 </div>
+
+                {updateError && !updateResult?.hasUpdate && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface/60 px-3.5 py-2.5 text-xs">
+                    <span className="text-muted-foreground">{updateError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs shrink-0"
+                      onClick={() =>
+                        void SystemService.OpenExternalURL(
+                          "https://github.com/wusongzhou/magpie/releases",
+                        ).catch((err) => toast.error(String(err)))
+                      }
+                    >
+                      前往 GitHub
+                    </Button>
+                  </div>
+                )}
 
                 {updateResult?.hasUpdate && (
                   <div className="space-y-3 rounded-md border border-border bg-secondary/45 p-4">
@@ -1108,10 +1133,12 @@ export default function SettingsPage({ appInfo }: SettingsPageProps) {
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-baseline justify-between gap-4 border-b border-border/60 pb-2.5 last:border-0"
+                    className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border/60 pb-2.5 last:border-0"
                   >
-                    <span className="text-muted-foreground">{row.label}</span>
-                    <span className="font-mono text-foreground">{row.value}</span>
+                    <span className="shrink-0 text-muted-foreground">{row.label}</span>
+                    <span className="break-all text-right font-mono text-foreground">
+                      {row.value}
+                    </span>
                   </div>
                 ))}
               </div>

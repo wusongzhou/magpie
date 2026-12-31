@@ -301,9 +301,11 @@ export default function LibraryPage() {
   return (
     <div>
       {/* Swiss Editorial Masthead Row */}
-      <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">片库</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4 sm:gap-6 border-b border-border pb-6">
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            片库
+          </h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{stats?.metadataCount ?? 0} 卷</span>
             <span className="mx-2 text-border-strong">/</span>
@@ -313,8 +315,8 @@ export default function LibraryPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative w-56 sm:w-64">
+        <div className="flex w-full sm:w-auto items-center gap-2 sm:gap-3">
+          <div className="relative flex-1 sm:flex-none sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               value={keyword}
@@ -454,7 +456,7 @@ export default function LibraryPage() {
             })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <div ref={actorMenuRef} className="relative">
             <button
               type="button"
@@ -470,7 +472,7 @@ export default function LibraryPage() {
               <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
             </button>
             {actorMenuOpen && (
-              <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border-strong bg-card p-1 shadow-xl">
+              <div className="absolute left-0 sm:left-auto sm:right-0 top-10 z-50 w-56 rounded-xl border border-border-strong bg-card p-1 shadow-xl">
                 <div className="p-1">
                   <input
                     value={actorQuery}

@@ -349,11 +349,13 @@ export default function AssistantPage() {
     presets.find((p) => p.id === status?.preset)?.name ?? status?.preset ?? "ACP";
 
   return (
-    <div className="flex h-[calc(100vh-10rem)] flex-col">
+    <div className="flex h-[calc(100dvh-10.5rem)] md:h-[calc(100dvh-10rem)] flex-col">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="flex items-baseline gap-4">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">助理</h1>
+        <div className="flex flex-wrap items-baseline gap-3 sm:gap-4">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            助理
+          </h1>
           <button
             type="button"
             onClick={() => navigate("/settings")}
@@ -377,14 +379,17 @@ export default function AssistantPage() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {modelOption && (modelOption.options?.length ?? 0) > 0 && (
             <Select
               value={modelOption.currentValue}
               onValueChange={(v) => void handleModelChange(v)}
               disabled={switchingModel || streaming}
             >
-              <SelectTrigger className="h-8 w-44 rounded-full text-xs" title={modelOption.name}>
+              <SelectTrigger
+                className="h-8 w-36 sm:w-44 rounded-full text-xs"
+                title={modelOption.name}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

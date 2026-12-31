@@ -112,9 +112,11 @@ export default function FeedsPage() {
 
   return (
     <div>
-      <div className="flex items-end justify-between border-b border-border pb-6">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">订阅</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            订阅
+          </h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{feeds.length} 源</span>
             <span className="mx-2 text-border-strong">/</span>

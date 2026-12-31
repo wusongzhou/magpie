@@ -198,8 +198,8 @@ export default function ActorsPage() {
           </button>
 
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-start gap-6">
-              <div className="w-28 shrink-0 overflow-hidden rounded-lg border border-border bg-surface aspect-[3/4] sm:w-36">
+            <div className="flex items-start gap-4 sm:gap-6">
+              <div className="w-24 shrink-0 overflow-hidden rounded-lg border border-border bg-surface aspect-[3/4] sm:w-36">
                 {actor.avatarLocalUrl ? (
                   <img
                     src={actor.avatarLocalUrl}
@@ -441,15 +441,17 @@ export default function ActorsPage() {
   // List View: /actors (Card Gallery)
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">演员</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            演员
+          </h1>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {actors.length} 位
           </span>
         </div>
 
-        <div className="relative w-56 sm:w-64">
+        <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             value={keyword}

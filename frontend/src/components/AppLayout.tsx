@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Activity, Settings, Sparkles } from "lucide-react";
+import { Activity, Film, HardDrive, Rss, Settings, Sparkles, Users } from "lucide-react";
 import { motion } from "motion/react";
 import { Events } from "@wailsio/runtime";
 import { TaskUpdated } from "../../bindings/events";
@@ -13,10 +13,10 @@ interface AppLayoutProps {
 }
 
 const primaryNav = [
-  { key: "/", label: "片库" },
-  { key: "/actors", label: "演员" },
-  { key: "/libraries", label: "媒体库" },
-  { key: "/feeds", label: "订阅" },
+  { key: "/", label: "片库", icon: Film },
+  { key: "/actors", label: "演员", icon: Users },
+  { key: "/libraries", label: "媒体库", icon: HardDrive },
+  { key: "/feeds", label: "订阅", icon: Rss },
 ];
 
 export default function AppLayout({ children }: AppLayoutProps) {
@@ -53,11 +53,11 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const isSettingsOrLogs = path === "/settings" || path === "/logs";
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <header className="sticky top-0 z-40 h-16 border-b border-border bg-surface/92 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-12 lg:px-20">
+    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
+      <header className="sticky top-0 z-40 h-14 sm:h-16 border-b border-border bg-surface/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-4 sm:px-8 lg:px-20">
           {/* Left: Brand + 4 Core Primary Views */}
-          <div className="flex items-center gap-10">
+          <div className="flex items-center gap-4 md:gap-10">
             <button
               type="button"
               onClick={() => navigate("/")}
@@ -73,7 +73,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
               </span>
             </button>
 
-            <nav className="flex items-center gap-7 h-16">
+            <nav className="hidden md:flex items-center gap-7 h-16">
               {primaryNav.map((item) => {
                 const active = isPrimaryActive(item.key);
                 return (
@@ -154,7 +154,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
         </div>
       </header>
 
-      <main className="flex-1 px-12 py-12 lg:px-20 lg:py-16">
+      <main className="flex-1 px-4 py-6 pb-24 sm:px-8 sm:py-10 md:pb-12 lg:px-20 lg:py-16">
         <motion.div
           key={path}
           initial={{ opacity: 0, y: 6 }}
@@ -165,6 +165,36 @@ export default function AppLayout({ children }: AppLayoutProps) {
           {children}
         </motion.div>
       </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="主导航"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:hidden"
+      >
+        <div className="grid h-14 grid-cols-4">
+          {primaryNav.map((item) => {
+            const active = isPrimaryActive(item.key);
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => navigate(item.key)}
+                className={cn(
+                  "relative flex flex-col items-center justify-center gap-1 text-[11px] transition-colors cursor-pointer",
+                  active ? "font-medium text-secondary" : "text-muted-foreground",
+                )}
+              >
+                {active && (
+                  <span className="absolute top-[-1px] left-5 right-5 h-[2px] bg-secondary" />
+                )}
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

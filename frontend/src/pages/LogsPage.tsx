@@ -118,11 +118,13 @@ export default function LogsPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-10rem)] flex-col">
+    <div className="flex h-[calc(100dvh-10.5rem)] md:h-[calc(100dvh-10rem)] flex-col">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">日志</h1>
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            日志
+          </h1>
           <div className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-xs">
             <button
               type="button"

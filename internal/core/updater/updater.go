@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,6 +25,8 @@ const (
 	DefaultReleaseAPI = "https://api.github.com/repos/" + DefaultRepoOwner + "/" + DefaultRepoName + "/releases/latest"
 	DefaultReleaseURL = "https://github.com/" + DefaultRepoOwner + "/" + DefaultRepoName + "/releases/latest"
 )
+
+var errNotFound = errors.New("not found")
 
 // Asset describes a single downloadable platform package in latest.json.
 type Asset struct {
@@ -63,6 +66,7 @@ type Options struct {
 	ManifestURL   string
 	ReleaseAPIURL string
 	ProxyURL      string
+	GitHubToken   string
 	GOOS          string
 	GOARCH        string
 	IsPortable    bool
@@ -206,12 +210,27 @@ func Check(ctx context.Context, currentVersion string, opts Options) (*CheckResu
 		goarch = runtime.GOARCH
 	}
 
+	token := strings.TrimSpace(opts.GitHubToken)
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("MAGPIE_GITHUB_TOKEN"))
+	}
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+
 	manifest, err := fetchManifest(ctx, client, manifestURL)
 	if err != nil {
 		// Fallback to GitHub Releases API (handles older releases without latest.json).
-		apiManifest, apiErr := fetchGitHubReleaseAPI(ctx, client, apiURL)
+		apiManifest, apiErr := fetchGitHubReleaseAPI(ctx, client, apiURL, token)
+		if apiErr != nil && errors.Is(apiErr, errNotFound) && strings.HasSuffix(apiURL, "/releases/latest") {
+			listURL := strings.TrimSuffix(apiURL, "/latest") + "?per_page=5"
+			apiManifest, apiErr = fetchGitHubReleaseListAPI(ctx, client, listURL, token)
+		}
 		if apiErr != nil {
-			return nil, fmt.Errorf("检查更新失败: %w", err)
+			if errors.Is(err, errNotFound) && errors.Is(apiErr, errNotFound) {
+				return nil, fmt.Errorf("未找到公开的发布版本（仓库尚未发布 Release 或当前为私有仓库）")
+			}
+			return nil, fmt.Errorf("检查更新失败: %w", apiErr)
 		}
 		manifest = apiManifest
 	}
@@ -272,6 +291,9 @@ func fetchManifest(ctx context.Context, client *http.Client, targetURL string) (
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("HTTP 404: %w", errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -290,6 +312,7 @@ type ghReleaseResp struct {
 	Body        string `json:"body"`
 	HTMLURL     string `json:"html_url"`
 	PublishedAt string `json:"published_at"`
+	Draft       bool   `json:"draft"`
 	Assets      []struct {
 		Name               string `json:"name"`
 		Size               int64  `json:"size"`
@@ -297,28 +320,9 @@ type ghReleaseResp struct {
 	} `json:"assets"`
 }
 
-func fetchGitHubReleaseAPI(ctx context.Context, client *http.Client, apiURL string) (*Manifest, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Magpie-Updater")
-	req.Header.Set("Accept", "application/vnd.github+json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
-	}
-	var rel ghReleaseResp
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
-		return nil, err
-	}
+func releaseToManifest(rel ghReleaseResp) (*Manifest, error) {
 	if strings.TrimSpace(rel.TagName) == "" {
-		return nil, fmt.Errorf("未找到发布版本")
+		return nil, fmt.Errorf("未找到发布版本: %w", errNotFound)
 	}
 
 	assets := make(map[string]Asset)
@@ -348,6 +352,70 @@ func fetchGitHubReleaseAPI(ctx context.Context, client *http.Client, apiURL stri
 		ReleaseURL:  rel.HTMLURL,
 		Assets:      assets,
 	}, nil
+}
+
+func fetchGitHubReleaseAPI(ctx context.Context, client *http.Client, apiURL, token string) (*Manifest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Magpie-Updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("GitHub API HTTP 404: %w", errNotFound)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
+	}
+	var rel ghReleaseResp
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
+		return nil, err
+	}
+	return releaseToManifest(rel)
+}
+
+func fetchGitHubReleaseListAPI(ctx context.Context, client *http.Client, listURL, token string) (*Manifest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Magpie-Updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("GitHub API HTTP 404: %w", errNotFound)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
+	}
+	var list []ghReleaseResp
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	for _, rel := range list {
+		if rel.Draft || strings.TrimSpace(rel.TagName) == "" {
+			continue
+		}
+		return releaseToManifest(rel)
+	}
+	return nil, fmt.Errorf("未找到发布版本: %w", errNotFound)
 }
 
 // Download streams the update installer to destDir/fileName, verifying SHA256 when provided.

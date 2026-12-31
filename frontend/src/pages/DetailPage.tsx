@@ -594,7 +594,7 @@ export default function DetailPage() {
           片库
         </button>
 
-        <div className="flex flex-wrap items-end justify-between gap-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 sm:gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
               <span className="font-medium text-accent">{item.number}</span>
@@ -615,7 +615,7 @@ export default function DetailPage() {
               <span className="text-border-strong">/</span>
               <span>{mediaFiles.length} 本地</span>
             </div>
-            <h1 className="font-serif text-3xl font-normal tracking-tight text-foreground">
+            <h1 className="font-serif text-2xl sm:text-3xl font-normal tracking-tight text-foreground">
               {item.title || item.number}
             </h1>
             {!editing && item.originalTitle && item.originalTitle !== item.title && (

@@ -182,16 +182,18 @@ export default function TasksPage() {
 
   return (
     <div>
-      <div className="flex items-end justify-between border-b border-border pb-6">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">任务</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            任务
+          </h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{tasks.length} 队列</span>
             <span className="mx-2 text-border-strong">/</span>
             <span>{schedules.length} 定时</span>
           </div>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => navigate("/logs")}>
             <ScrollText className="h-3.5 w-3.5" />
             运行日志

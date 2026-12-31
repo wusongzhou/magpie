@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -144,5 +145,86 @@ func TestCheckFallbackToGitHubAPI(t *testing.T) {
 	}
 	if !res.HasUpdate || res.LatestVersion != "v0.3.0" || res.AssetKey != "windows-amd64-msi" {
 		t.Fatalf("unexpected fallback result: %+v", res)
+	}
+}
+
+func TestCheckFallbackToReleasesList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json", "/repos/wusongzhou/magpie/releases/latest":
+			w.WriteHeader(http.StatusNotFound)
+		case "/repos/wusongzhou/magpie/releases":
+			if r.URL.RawQuery != "per_page=5" {
+				t.Errorf("unexpected query: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"tag_name": "v0.5.0-draft", "draft": true, "assets": []},
+				{"tag_name": "v0.4.0-beta.1", "draft": false, "body": "prerelease", "html_url": "https://example.com/r/v0.4.0-beta.1", "assets": [
+					{"name": "magpie-v0.4.0-beta.1-windows-amd64.msi", "size": 2048, "browser_download_url": "https://example.com/app-beta.msi"}
+				]}
+			]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	res, err := Check(context.Background(), "v0.1.0", Options{
+		ManifestURL:   srv.URL + "/latest.json",
+		ReleaseAPIURL: srv.URL + "/repos/wusongzhou/magpie/releases/latest",
+		GOOS:          "windows",
+		GOARCH:        "amd64",
+		Client:        srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("Check releases list fallback: %v", err)
+	}
+	if !res.HasUpdate || res.LatestVersion != "v0.4.0-beta.1" || res.AssetKey != "windows-amd64-msi" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestCheckNotFoundReturnsFriendlyError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	_, err := Check(context.Background(), "v0.1.0", Options{
+		ManifestURL:   srv.URL + "/latest.json",
+		ReleaseAPIURL: srv.URL + "/repos/wusongzhou/magpie/releases/latest",
+		Client:        srv.Client(),
+	})
+	if err == nil {
+		t.Fatalf("expected error when all endpoints return 404")
+	}
+	if !strings.Contains(err.Error(), "未找到公开的发布版本") {
+		t.Fatalf("expected friendly 404 error, got: %v", err)
+	}
+}
+
+func TestCheckGitHubTokenHeader(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest.json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"tag_name": "v0.2.0", "assets": []}`))
+	}))
+	defer srv.Close()
+
+	_, err := Check(context.Background(), "v0.1.0", Options{
+		ManifestURL:   srv.URL + "/latest.json",
+		ReleaseAPIURL: srv.URL + "/repos/wusongzhou/magpie/releases/latest",
+		GitHubToken:   "test-token",
+		Client:        srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("Check with token: %v", err)
+	}
+	if gotAuth != "Bearer test-token" {
+		t.Fatalf("expected Authorization 'Bearer test-token', got %q", gotAuth)
 	}
 }

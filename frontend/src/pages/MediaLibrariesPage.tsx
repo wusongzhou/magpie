@@ -518,15 +518,17 @@ export default function MediaLibrariesPage() {
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
-        <div className="flex items-baseline gap-5">
-          <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground">媒体库</h1>
+        <div className="flex items-baseline gap-4 sm:gap-5">
+          <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            媒体库
+          </h1>
           <div className="font-mono text-xs text-muted-foreground tabular-nums">
             <span>{libraries.length} 目录</span>
             <span className="mx-2 text-border-strong">/</span>
             <span>{filesTotal} 文件</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={() => void handleRescanAll()}
@@ -678,7 +680,7 @@ export default function MediaLibrariesPage() {
                   </SelectContent>
                 </Select>
 
-                <div className="relative w-56">
+                <div className="relative w-full sm:w-56">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={filterKeyword}
